@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: anticucheria-cecis
+    env: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: node server.mjs
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: cecis-db
+          property: connectionString
+
+databases:
+  - name: cecis-db
+    plan: free
+    databaseName: cecis
+    user: cecis

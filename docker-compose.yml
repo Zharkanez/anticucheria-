@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: cecis_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cecis
+      POSTGRES_USER: cecis
+      POSTGRES_PASSWORD: cambiar_esta_clave
+      TZ: America/Lima
+      PGTZ: America/Lima
+    ports:
+      - "5432:5432"
+    volumes:
+      - cecis_data:/var/lib/postgresql/data
+      # Los .sql de esta carpeta se ejecutan en orden la PRIMERA vez que
+      # se crea el volumen. Para recargar desde cero: docker compose down -v
+      - ./db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cecis -d cecis"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Interfaz web para mirar la base sin instalar nada más.
+  # Entrar a http://localhost:8080 · sistema PostgreSQL · servidor db
+  adminer:
+    image: adminer:latest
+    container_name: cecis_adminer
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    depends_on:
+      - db
+
+volumes:
+  cecis_data:

@@ -1,0 +1,2204 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0}</style>
+<title>Dossier Técnico Cecis</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+:root{
+  --bg:#F1EEE9; --bg-2:#FAF8F5; --bg-3:#E7E2DA;
+  --ink:#1A1512; --ink-2:#5E544B; --ink-3:#8A7F73;
+  --rule:#DBD3C9; --rule-2:#C6BCAF;
+  --ember:#BE3418; --fuego:#C0740F; --chalaco:#00795C;
+  --alta:#BE3418; --media:#C0740F; --baja:#5E7A4A;
+  --carbon:#100D0B; --carbon-2:#1B1613; --carbon-ink:#EDE6DC; --carbon-ink-2:#9C9086; --carbon-rule:#312822;
+  --shadow:0 1px 2px rgba(26,21,18,.06), 0 8px 24px -16px rgba(26,21,18,.28);
+  --maxw:1200px; --read:70ch;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#14100E; --bg-2:#1C1714; --bg-3:#241E19;
+    --ink:#F2ECE4; --ink-2:#A89C90; --ink-3:#7C7167;
+    --rule:#332B25; --rule-2:#453A32;
+    --ember:#FF7052; --fuego:#F0A44A; --chalaco:#3FD5A8;
+    --alta:#FF7052; --media:#F0A44A; --baja:#93C97E;
+    --shadow:0 1px 2px rgba(0,0,0,.4), 0 12px 32px -20px rgba(0,0,0,.9);
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#14100E; --bg-2:#1C1714; --bg-3:#241E19;
+  --ink:#F2ECE4; --ink-2:#A89C90; --ink-3:#7C7167;
+  --rule:#332B25; --rule-2:#453A32;
+  --ember:#FF7052; --fuego:#F0A44A; --chalaco:#3FD5A8;
+  --alta:#FF7052; --media:#F0A44A; --baja:#93C97E;
+  --shadow:0 1px 2px rgba(0,0,0,.4), 0 12px 32px -20px rgba(0,0,0,.9);
+}
+
+*{box-sizing:border-box}
+body{
+  margin:0; background:var(--bg); color:var(--ink);
+  font-family:"IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  font-size:16px; line-height:1.65; -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3,h4{margin:0; text-wrap:balance; line-height:1.12}
+p{margin:0}
+a{color:inherit}
+code,kbd{font-family:"IBM Plex Mono", ui-monospace, monospace}
+
+/* ---------- shell ---------- */
+.topbar{
+  position:sticky; top:0; z-index:50; background:color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter:blur(10px); border-bottom:1px solid var(--rule);
+}
+.topbar-in{
+  max-width:var(--maxw); margin:0 auto; padding:10px 24px;
+  display:flex; align-items:center; gap:16px; justify-content:space-between;
+}
+.brand{display:flex; align-items:baseline; gap:10px; min-width:0}
+.brand b{font-family:"Archivo Black",sans-serif; font-size:15px; letter-spacing:.01em}
+.brand span{font-family:"IBM Plex Mono",monospace; font-size:11px; color:var(--ink-3); letter-spacing:.06em; text-transform:uppercase; white-space:nowrap}
+.themebtn{
+  font-family:"IBM Plex Mono",monospace; font-size:11px; letter-spacing:.08em; text-transform:uppercase;
+  background:var(--bg-2); color:var(--ink-2); border:1px solid var(--rule); border-radius:999px;
+  padding:6px 13px; cursor:pointer;
+}
+.themebtn:hover{border-color:var(--rule-2); color:var(--ink)}
+.progress{height:2px; background:var(--ember); width:0%; transition:width .12s linear}
+
+.shell{max-width:var(--maxw); margin:0 auto; padding:0 24px 96px; display:grid; gap:40px}
+@media(min-width:1080px){
+  .shell{grid-template-columns:212px minmax(0,1fr); gap:56px; align-items:start}
+}
+
+/* ---------- index rail ---------- */
+.rail{display:none}
+@media(min-width:1080px){
+  .rail{display:block; position:sticky; top:70px; padding-top:48px; max-height:calc(100vh - 90px); overflow-y:auto}
+  .rail::-webkit-scrollbar{width:5px} .rail::-webkit-scrollbar-thumb{background:var(--rule-2); border-radius:9px}
+}
+.rail-t{font-family:"IBM Plex Mono",monospace; font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-3); margin-bottom:12px}
+.rail ol{list-style:none; margin:0; padding:0; display:grid; gap:1px; counter-reset:r}
+.rail a{
+  display:grid; grid-template-columns:26px 1fr; gap:6px; text-decoration:none;
+  font-size:13px; line-height:1.35; color:var(--ink-2); padding:5px 8px 5px 0; border-left:2px solid transparent; padding-left:10px;
+}
+.rail a em{font-family:"IBM Plex Mono",monospace; font-style:normal; font-size:11px; color:var(--ink-3)}
+.rail a:hover{color:var(--ink)}
+.rail a.on{color:var(--ink); border-left-color:var(--ember); font-weight:600}
+.rail a.on em{color:var(--ember)}
+
+/* ---------- masthead ---------- */
+.mast{padding:64px 0 40px; border-bottom:1px solid var(--rule)}
+.eyebrow{
+  font-family:"IBM Plex Mono",monospace; font-size:11px; letter-spacing:.16em;
+  text-transform:uppercase; color:var(--ember); margin-bottom:20px;
+}
+.mast h1{
+  font-family:"Archivo Black",sans-serif; font-size:clamp(38px,6.4vw,68px);
+  letter-spacing:-.022em; line-height:.98;
+}
+.mast h1 u{text-decoration:none; color:var(--ember)}
+.lede{margin-top:22px; font-size:clamp(17px,2vw,19px); color:var(--ink-2); max-width:60ch; line-height:1.6}
+.meta{
+  margin-top:32px; display:flex; flex-wrap:wrap; gap:8px 28px;
+  font-family:"IBM Plex Mono",monospace; font-size:11.5px; letter-spacing:.03em; color:var(--ink-3);
+}
+.meta b{color:var(--ink-2); font-weight:500}
+
+/* ---------- sections ---------- */
+section{padding-top:64px; scroll-margin-top:78px}
+.sec-h{display:flex; align-items:baseline; gap:14px; margin-bottom:8px; flex-wrap:wrap}
+.sec-n{
+  font-family:"IBM Plex Mono",monospace; font-size:12px; color:var(--ember);
+  letter-spacing:.08em; padding-top:4px;
+}
+.sec-h h2{font-family:"Archivo Black",sans-serif; font-size:clamp(24px,3.4vw,33px); letter-spacing:-.018em}
+.sec-sub{color:var(--ink-2); max-width:var(--read); margin-top:10px; margin-bottom:26px}
+section > p, section > ul, section > ol{max-width:var(--read)}
+section p + p{margin-top:14px}
+h3{font-size:19px; font-weight:700; margin:38px 0 12px; letter-spacing:-.008em}
+h4{font-size:15px; font-weight:600; margin:26px 0 10px}
+ul,ol{margin:0; padding-left:20px}
+li{margin:5px 0}
+li::marker{color:var(--ink-3)}
+strong{font-weight:600}
+.lbl{
+  font-family:"IBM Plex Mono",monospace; font-size:10.5px; letter-spacing:.13em;
+  text-transform:uppercase; color:var(--ink-3); display:block; margin-bottom:10px;
+}
+.kbd{
+  font-family:"IBM Plex Mono",monospace; font-size:.87em; background:var(--bg-3);
+  border:1px solid var(--rule); border-radius:4px; padding:1px 5px; white-space:nowrap;
+}
+.note{
+  max-width:var(--read); border-left:2px solid var(--rule-2); padding:2px 0 2px 16px;
+  color:var(--ink-2); font-size:15px; margin:20px 0;
+}
+
+/* ---------- cards / grids ---------- */
+.grid{display:grid; gap:14px; margin:22px 0}
+.g2{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(215px,1fr))}
+.card{
+  background:var(--bg-2); border:1px solid var(--rule); border-radius:3px; padding:18px 18px 20px;
+  display:flex; flex-direction:column; gap:8px;
+}
+.card h4{margin:0; font-size:15px}
+.card p{font-size:14.5px; color:var(--ink-2); line-height:1.55}
+.card .lbl{margin-bottom:0}
+
+.stack-row{
+  display:grid; grid-template-columns:150px minmax(0,1fr); gap:4px 20px;
+  padding:16px 0; border-top:1px solid var(--rule); align-items:start;
+}
+.stack-row:last-child{border-bottom:1px solid var(--rule)}
+.stack-row dt{font-weight:600; font-size:15px}
+.stack-row dt small{display:block; font-family:"IBM Plex Mono",monospace; font-weight:400; font-size:11px; color:var(--ink-3); letter-spacing:.04em; margin-top:3px}
+.stack-row dd{margin:0; color:var(--ink-2); font-size:14.5px}
+.stack-row dd em{font-style:normal; color:var(--ink); font-weight:500}
+@media(max-width:600px){.stack-row{grid-template-columns:1fr; gap:6px}}
+
+/* ---------- findings ---------- */
+.find{
+  border:1px solid var(--rule); border-left:3px solid var(--sev,var(--rule-2));
+  background:var(--bg-2); border-radius:2px; padding:16px 18px; margin:12px 0;
+}
+.find.alta{--sev:var(--alta)} .find.media{--sev:var(--media)} .find.baja{--sev:var(--baja)}
+.find.ok{--sev:var(--chalaco)}
+.find.ok .find-h h4{text-decoration:line-through; text-decoration-color:var(--rule-2); text-decoration-thickness:1px}
+.find-h{display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px}
+.find-n{font-family:"IBM Plex Mono",monospace; font-size:11px; color:var(--ink-3)}
+.find-h h4{margin:0; font-size:15.5px; font-weight:700; flex:1 1 220px}
+.sev{
+  font-family:"IBM Plex Mono",monospace; font-size:9.5px; letter-spacing:.11em; text-transform:uppercase;
+  border:1px solid var(--sev); color:var(--sev); border-radius:999px; padding:2px 8px; white-space:nowrap;
+}
+.find p{font-size:14.5px; color:var(--ink-2); line-height:1.6}
+.find .fix{
+  margin-top:10px; padding-top:10px; border-top:1px dashed var(--rule);
+  font-size:14.5px; color:var(--ink);
+}
+.find .fix b{
+  font-family:"IBM Plex Mono",monospace; font-size:10px; letter-spacing:.12em; text-transform:uppercase;
+  color:var(--chalaco); display:block; margin-bottom:4px;
+}
+
+/* ---------- tables ---------- */
+.tw{overflow-x:auto; margin:22px 0; border:1px solid var(--rule); border-radius:3px; background:var(--bg-2)}
+table{border-collapse:collapse; width:100%; font-size:14px; min-width:520px}
+th,td{text-align:left; padding:10px 14px; border-bottom:1px solid var(--rule); vertical-align:top}
+th{
+  font-family:"IBM Plex Mono",monospace; font-size:10px; letter-spacing:.11em; text-transform:uppercase;
+  color:var(--ink-3); font-weight:500; background:var(--bg-3); white-space:nowrap;
+}
+tr:last-child td{border-bottom:none}
+td code{font-size:12.5px; color:var(--ember)}
+.num{text-align:right; font-variant-numeric:tabular-nums}
+
+/* ---------- code / diagram (blueprint) ---------- */
+.blue{
+  background:var(--carbon); border:1px solid var(--carbon-rule); border-radius:3px;
+  margin:22px 0; overflow:hidden;
+}
+.blue-h{
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:9px 14px; border-bottom:1px solid var(--carbon-rule);
+  font-family:"IBM Plex Mono",monospace; font-size:10.5px; letter-spacing:.11em;
+  text-transform:uppercase; color:var(--carbon-ink-2);
+}
+.blue-h b{color:var(--fuego); font-weight:500}
+.blue pre{
+  margin:0; padding:16px 18px; overflow-x:auto; color:var(--carbon-ink);
+  font-family:"IBM Plex Mono",monospace; font-size:12.5px; line-height:1.62; tab-size:2;
+}
+.blue pre::-webkit-scrollbar{height:8px}
+.blue pre::-webkit-scrollbar-thumb{background:var(--carbon-rule); border-radius:9px}
+.blue .mermaid{margin:0; padding:20px 16px; text-align:center; overflow-x:auto; background:var(--carbon)}
+.blue .mermaid svg{max-width:100%; height:auto}
+.c-k{color:#FF9B7A} .c-t{color:#7ED9B8} .c-c{color:#7A6D62; font-style:italic} .c-s{color:#F0C070} .c-f{color:#9FC4F0}
+
+/* ---------- wireframes ---------- */
+.wf{
+  border:1px solid var(--rule); border-radius:3px; background:var(--bg-2);
+  margin:20px 0; overflow:hidden;
+}
+.wf-h{
+  padding:9px 14px; border-bottom:1px solid var(--rule); background:var(--bg-3);
+  font-family:"IBM Plex Mono",monospace; font-size:10.5px; letter-spacing:.11em; text-transform:uppercase; color:var(--ink-3);
+  display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap;
+}
+.wf-h b{color:var(--ink-2); font-weight:500}
+.wf-b{padding:16px; display:grid; gap:9px}
+.bx{
+  border:1px solid var(--rule-2); border-radius:2px; background:var(--bg);
+  padding:10px 12px; font-size:12.5px; color:var(--ink-2); line-height:1.45;
+}
+.bx b{display:block; color:var(--ink); font-size:12px; font-weight:600; margin-bottom:3px}
+.bx.solid{background:var(--ink); color:var(--bg); border-color:var(--ink)}
+.bx.solid b{color:var(--bg)}
+.bx.acc{border-color:var(--ember); color:var(--ember)}
+.bx.acc b{color:var(--ember)}
+.bx.ghost{border-style:dashed; color:var(--ink-3)}
+.bx.tall{min-height:96px; display:flex; flex-direction:column; justify-content:center}
+.bx.img{
+  background:repeating-linear-gradient(135deg,var(--bg-3) 0 7px,transparent 7px 14px);
+  border-style:dashed; color:var(--ink-3); text-align:center; display:flex; align-items:center; justify-content:center; min-height:74px;
+}
+.row{display:grid; gap:9px}
+.r2{grid-template-columns:1fr 1fr} .r3{grid-template-columns:repeat(3,1fr)} .r4{grid-template-columns:repeat(4,1fr)}
+.rs{grid-template-columns:1fr 2fr} .rs2{grid-template-columns:2fr 1fr}
+@media(max-width:640px){.r3,.r4{grid-template-columns:1fr 1fr} .rs,.rs2{grid-template-columns:1fr}}
+.pill{
+  display:inline-block; font-family:"IBM Plex Mono",monospace; font-size:9.5px; letter-spacing:.08em;
+  text-transform:uppercase; border-radius:999px; padding:2px 7px; border:1px solid currentColor; margin-right:4px;
+}
+.p-ok{color:var(--chalaco)} .p-busy{color:var(--ember)} .p-res{color:var(--fuego)} .p-off{color:var(--ink-3)}
+
+/* ---------- palette swatches ---------- */
+.sw{display:grid; grid-template-columns:repeat(auto-fit,minmax(112px,1fr)); gap:8px; margin:20px 0}
+.sw div{
+  border:1px solid var(--rule); border-radius:3px; padding:9px 10px; min-height:78px;
+  display:flex; flex-direction:column; justify-content:flex-end; gap:2px;
+  font-family:"IBM Plex Mono",monospace; font-size:10.5px; line-height:1.3;
+}
+.sw span{opacity:.72; font-size:9.5px}
+
+/* ---------- misc ---------- */
+.tag{
+  display:inline-flex; align-items:center; gap:6px; font-family:"IBM Plex Mono",monospace;
+  font-size:10.5px; letter-spacing:.07em; text-transform:uppercase; color:var(--ink-2);
+  border:1px solid var(--rule-2); border-radius:999px; padding:3px 10px; margin:0 5px 5px 0;
+}
+.tags{display:flex; flex-wrap:wrap; margin:14px 0}
+.foot{
+  margin-top:80px; padding-top:26px; border-top:1px solid var(--rule);
+  font-family:"IBM Plex Mono",monospace; font-size:11.5px; color:var(--ink-3); line-height:1.8;
+}
+:focus-visible{outline:2px solid var(--ember); outline-offset:3px; border-radius:2px}
+@media (prefers-reduced-motion: reduce){*{animation:none!important; transition:none!important}}
+</style>
+
+</head>
+<body>
+<div class="topbar">
+  <div class="topbar-in">
+    <div class="brand"><b>ANTICUCHERÍA CECIS</b><span>Dossier técnico v1.0</span></div>
+    <button class="themebtn" id="tt" type="button">Tema</button>
+  </div>
+  <div class="progress" id="pg"></div>
+</div>
+
+<div class="shell">
+<nav class="rail" aria-label="Índice">
+  <div class="rail-t">Contenido</div>
+  <ol id="rail"></ol>
+</nav>
+
+<main>
+<header class="mast">
+  <div class="eyebrow">Análisis · Arquitectura · Base de datos · Wireframes</div>
+  <h1>Del carbón<br>al <u>código</u>.</h1>
+  <p class="lede">Plan técnico completo para la landing pública y el sistema de gestión de Anticuchería Cecis — Av. Sáenz Peña 1480, Callao. Antes de escribir una sola línea de código: qué se va a construir, con qué, sobre qué modelo de datos, y qué decisiones faltan tomar.</p>
+  <div class="meta">
+    <span><b>Cliente</b> Anticuchería Cecis · desde 1949</span>
+    <span><b>Base de datos</b> PostgreSQL 16</span>
+    <span><b>Alcance</b> Landing + Intranet 3 roles</span>
+    <span><b>Fecha</b> 06.09.2026</span>
+  </div>
+</header>
+<section id="s0" data-title="Resumen y decisiones">
+  <div class="sec-h"><span class="sec-n">00</span><h2>Resumen y decisiones tomadas</h2></div>
+  <p class="sec-sub">Lo que respondo de entrada, para que el resto del documento se lea sabiendo hacia dónde va.</p>
+
+  <div class="grid g2">
+    <div class="card">
+      <span class="lbl">Respuesta directa</span>
+      <h4>El mejor código para este proyecto: TypeScript en todo el stack</h4>
+      <p>Un solo proyecto <strong>Next.js 15 + TypeScript</strong> que contiene la landing y la intranet, con <strong>Prisma</strong> sobre <strong>PostgreSQL 16</strong> y <strong>Socket.IO</strong> para el tiempo real. Un lenguaje, un repositorio, un despliegue, un dominio.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Por qué no otra cosa</span>
+      <h4>Laravel, Django o Spring también servirían — pero no para ti, solo, ahora</h4>
+      <p>Son excelentes, pero te obligan a mantener dos proyectos (API + frontend), dos despliegues y dos lenguajes. Con Next.js escribes el mismo tipo <code>Producto</code> una vez y lo usas en el backend, en la tablet del mozo y en la carta pública.</p>
+    </div>
+  </div>
+
+  <h3>Decisiones que ya tomé por ti (y puedes revertir)</h3>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Tema</th><th>Decisión</th><th>Motivo</th></tr></thead>
+    <tbody>
+      <tr><td>Estado de preparación</td><td>Vive en el <strong>ítem</strong>, no en la comanda</td><td>Un anticucho sale antes que una chuleta. Además hace que la «vista de producción» agrupada salga gratis.</td></tr>
+      <tr><td>Pedido fuera de carta</td><td>Va <strong>a cocina de inmediato</strong>; el precio se asigna en paralelo</td><td>El cliente no debe esperar a que caja decida el precio para que le cocinen.</td></tr>
+      <tr><td>«Ventas de hoy»</td><td>Se mide por <strong>jornada de caja</strong>, no por fecha calendario</td><td>Con horario de 16:00 a 23:00 ambas coinciden, pero la jornada es lo que permite el arqueo de caja.</td></tr>
+      <tr><td>Dos sedes</td><td>Sáenz Peña (14 mesas, 2 zonas) y Fernandini (12 mesas) — las dos en el Callao</td><td>Ambas entran desde la primera versión, no como crecimiento futuro.</td></tr>
+      <tr><td>Identificadores</td><td><code>BIGINT</code> generado por identidad, no UUID</td><td>Más rápido, índices más pequeños, y los correlativos de comprobante los maneja una tabla aparte.</td></tr>
+      <tr><td>Dinero</td><td><code>NUMERIC(10,2)</code> siempre, nunca <code>float</code></td><td>Los flotantes pierden centavos. En un sistema de ventas eso es un defecto, no un detalle.</td></tr>
+      <tr><td>Fechas</td><td><code>TIMESTAMPTZ</code> siempre, zona <code>America/Lima</code></td><td>Permite abrir una segunda sede o migrar el servidor sin corromper el historial.</td></tr>
+      <tr><td>Multi-sede</td><td><code>sede_id</code> obligatorio desde el día uno</td><td>Agregarlo después obliga a reescribir cada consulta del sistema.</td></tr>
+      <tr><td>Contraseñas</td><td><strong>Argon2id</strong>, no bcrypt ni MD5</td><td>Es el estándar recomendado actualmente por OWASP.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="note"><strong>Las seis decisiones abiertas ya están respondidas.</strong> Régimen MYPE, precios con IGV incluido y sin desglosar en la boleta, Fuente Familiar 2 a S/ 96, propina fuera del sistema, anulación en manos de caja y admin, y 26 mesas repartidas en dos sedes. El detalle y sus consecuencias, en la <a href="#s14">sección 14</a>. <strong>No queda nada bloqueando el inicio del desarrollo.</strong></div>
+</section>
+
+<section id="s1" data-title="Análisis funcional">
+  <div class="sec-h"><span class="sec-n">01</span><h2>Análisis funcional</h2></div>
+  <p class="sec-sub">Tu brief describe, en realidad, tres productos distintos que comparten marca y base de datos. Separarlos mentalmente es lo primero, porque tienen usuarios, ritmos y exigencias técnicas opuestas.</p>
+
+  <div class="grid g3">
+    <div class="card">
+      <span class="lbl">Producto A · público</span>
+      <h4>Landing</h4>
+      <p>Usuario: comensal con celular, buscando la carta y la dirección. Métrica: que cargue rápido y se vea premium. Lectura, cero escritura.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Producto B · operación</span>
+      <h4>Salón y cocina</h4>
+      <p>Usuario: mozo con tablet y parrillero con las manos ocupadas. Métrica: segundos por pedido y cero pedidos perdidos. Escritura intensa y concurrente.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Producto C · gestión</span>
+      <h4>Caja y administración</h4>
+      <p>Usuario: la dueña o el cajero, en una PC. Métrica: que los números cuadren al cierre. Lectura pesada, escritura crítica.</p>
+    </div>
+  </div>
+
+  <h3>Módulos derivados del brief</h3>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Módulo</th><th>Contenido</th><th>Rol</th><th>Prioridad</th></tr></thead>
+    <tbody>
+      <tr><td>Autenticación</td><td>Login, sesión, roles, activo/inactivo, revocación</td><td>Todos</td><td>Núcleo</td></tr>
+      <tr><td>Catálogo</td><td>Categorías, productos, precios, agotados, combos, fotos</td><td>Admin</td><td>Núcleo</td></tr>
+      <tr><td>Salón</td><td>Mesas, estados, atenciones abiertas, reservas</td><td>Admin · Mozo</td><td>Núcleo</td></tr>
+      <tr><td>Comandas</td><td>Pedido, ítems, observaciones, fuera de carta, adiciones</td><td>Mozo</td><td>Núcleo</td></tr>
+      <tr><td>Producción</td><td>Cola de cocina, estados, vista agrupada</td><td>Chef</td><td>Núcleo</td></tr>
+      <tr><td>Tiempo real</td><td>Eventos entre mozo, cocina y caja + notificaciones persistentes</td><td>Todos</td><td>Núcleo</td></tr>
+      <tr><td>Clientes</td><td>Alta, búsqueda con autocompletado, deduplicación</td><td>Caja</td><td>Alta</td></tr>
+      <tr><td>Comprobantes</td><td>Boleta y factura internas, correlativos, PDF</td><td>Caja</td><td>Alta</td></tr>
+      <tr><td>Para llevar</td><td>Pedidos sin mesa con nombre de referencia</td><td>Caja</td><td>Alta</td></tr>
+      <tr><td>Caja</td><td>Apertura, movimientos, arqueo y cierre de jornada</td><td>Caja</td><td>Alta <em>(no estaba en tu brief)</em></td></tr>
+      <tr><td>Reportes</td><td>Diario, semanal, mensual, rango, ranking, por mozo, PDF</td><td>Admin</td><td>Media</td></tr>
+      <tr><td>Configuración</td><td>Datos del local, sedes, métodos de pago, contenido de landing</td><td>Admin</td><td>Media</td></tr>
+      <tr><td>Auditoría</td><td>Quién anuló, quién cambió un precio, quién cerró caja</td><td>Admin</td><td>Alta <em>(no estaba en tu brief)</em></td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="s2" data-title="Contradicciones y riesgos">
+  <div class="sec-h"><span class="sec-n">02</span><h2>Contradicciones, vacíos y riesgos</h2></div>
+  <p class="sec-sub">Diecinueve hallazgos sobre el brief. Cada uno con su corrección propuesta. Los de severidad alta rompen el sistema en producción si no se resuelven antes de modelar la base de datos.</p>
+
+  <div class="find ok">
+    <div class="find-h"><span class="find-n">H-01</span><h4>El IGV no aparece en ningún lado del brief</h4><span class="sev">Resuelto</span></div>
+    <p>Pides emitir boletas y facturas con subtotal y total, pero nunca mencionas el IGV. En Perú una boleta o factura desglosa 18 %. Además, tu carta muestra precios redondos (S/ 16, S/ 18, S/ 22) que casi con seguridad son <em>precios finales con IGV incluido</em>, no bases imponibles.</p>
+    <div class="fix"><b>Resuelto · Régimen MYPE, precios con IGV incluido</b>El precio guardado es el precio final al público. El comprobante calcula hacia atrás — <code>base = total / 1.18</code>, <code>igv = total − base</code> — y ese desglose se guarda en la base para los reportes, pero <strong>no se imprime en la boleta</strong>: al cliente se le muestra solo el total, como en cualquier restaurante. La factura sí lo desglosa, porque quien pide factura con RUC lo necesita para su contabilidad.</p>
+  </div>
+
+  <div class="find ok">
+    <div class="find-h"><span class="find-n">H-02</span><h4>«Ventas de hoy» no existe en una anticuchería nocturna</h4><span class="sev">Resuelto</span></div>
+    <p>El dashboard muestra «ventas del día». Si el local cerrara pasada la medianoche, las ventas de las 00:40 del domingo pertenecerían contablemente a la noche del sábado, y filtrar por <code>DATE(fecha) = CURRENT_DATE</code> partiría cada noche en dos reportes.</p>
+    <div class="fix"><b>Resuelto · Horario 16:00 a 23:00</b>El riesgo desaparece: la jornada no cruza la medianoche, así que la fecha calendario y la noche de trabajo coinciden. <strong>Mantengo igual la entidad <code>jornada_caja</code></strong>, pero ya no por esto — sino porque es la única forma de hacer arqueo de caja, y porque el día que extiendan el horario un fin de semana largo el sistema ya estará listo sin migración.</p>
+  </div>
+
+  <div class="find alta">
+    <div class="find-h"><span class="find-n">H-03</span><h4>No existe anulación de ítems ni de comprobantes</h4><span class="sev">Alta</span></div>
+    <p>En un restaurante real se anula todos los días: el mozo se equivocó de mesa, el cliente cambió de opinión, la parrilla quemó un anticucho, se emitió una boleta mal. Tu brief no contempla ninguna de estas rutas. Sin ellas el sistema es inusable la primera noche.</p>
+    <div class="fix"><b>Corrección</b>Estado <code>ANULADO</code> en ítem y en comprobante, siempre con <code>motivo</code>, <code>usuario_id</code> y timestamp. Nunca <code>DELETE</code>. Regla: un mozo puede anular un ítem en estado <code>PENDIENTE</code>; si ya está <code>EN_PREPARACION</code> o posterior, requiere autorización de caja.</p>
+  </div>
+
+  <div class="find alta">
+    <div class="find-h"><span class="find-n">H-04</span><h4>El estado está en la comanda, pero debería estar en el ítem</h4><span class="sev">Alta</span></div>
+    <p>Describes «Pendiente → En preparación → Listo → Entregado» para el pedido completo. Pero una comanda con anticucho, pancita y gaseosa no cambia de estado en bloque: el anticucho sale en 6 minutos, la chuleta en 14, la gaseosa ya está servida. Con estado por comanda el chef no puede avisar «los anticuchos ya salen».</p>
+    <div class="fix"><b>Corrección</b>El estado vive en <code>comanda_item</code>. El estado de la comanda es <em>derivado</em>: si todos los ítems están listos, la comanda está lista. Beneficio colateral: tu «Vista de producción» (hallazgo H-13) se vuelve trivial en lugar de complicada.</p>
+  </div>
+
+  <div class="find alta">
+    <div class="find-h"><span class="find-n">H-05</span><h4>Nadie libera la mesa</h4><span class="sev">Alta</span></div>
+    <p>Defines mesa Disponible / Ocupada / Reservada, pero no dices en qué momento vuelve a Disponible. Si es cuando se entrega el último plato, la mesa queda «libre» con gente comiendo. Si es manual, se olvidará todas las noches.</p>
+    <div class="fix"><b>Corrección</b>El estado de la mesa deja de escribirse a mano: se <em>deriva</em> de si existe una atención abierta. La mesa se libera automáticamente al cerrar la atención con el comprobante pagado. Un índice único parcial en PostgreSQL garantiza a nivel de base de datos que nunca haya dos atenciones abiertas en la misma mesa.</p>
+  </div>
+
+  <div class="find alta">
+    <div class="find-h"><span class="find-n">H-06</span><h4>El pedido fuera de carta bloquea la cocina sin necesidad</h4><span class="sev">Alta</span></div>
+    <p>Tu flujo dice: mozo escribe «rachi con mollejitas» → caja asigna precio → recién se envía a cocina si corresponde. Eso significa que el cliente espera a que el administrador esté libre para que empiecen a cocinarle. En hora punta son 10 minutos perdidos.</p>
+    <div class="fix"><b>Corrección</b>Desacoplar: el ítem entra a la cola de cocina de inmediato (la parrilla no necesita el precio) y en paralelo aparece en caja una alerta «1 ítem sin precio». Regla dura: <strong>la atención no se puede cerrar ni facturar mientras exista un ítem con <code>precio_definido = false</code></strong>. Así nunca se cobra de menos y nunca se cocina de más tarde.</p>
+  </div>
+
+  <div class="find media">
+    <div class="find-h"><span class="find-n">H-07</span><h4>Pides estado «Reservada» pero no defines reservas</h4><span class="sev">Media</span></div>
+    <p>No dices quién crea la reserva, con qué datos, a qué hora, ni qué pasa si el cliente no llega. Un estado sin proceso detrás se convierte en una mesa marcada en rojo que nadie sabe cómo liberar.</p>
+    <div class="fix"><b>Corrección</b>Para la v1: reserva mínima creada por caja con nombre, teléfono, hora y número de personas, con expiración automática configurable (por defecto 30 min de tolerancia). Si no quieres reservas todavía, quitamos el estado y lo agregamos en la v1.1 — pero no dejamos el estado huérfano.</p>
+  </div>
+
+  <div class="find media">
+    <div class="find-h"><span class="find-n">H-08</span><h4>Los productos que no van a cocina no tienen quién los entregue</h4><span class="sev">Media</span></div>
+    <p>Dices que si <code>requiere_preparacion = false</code> el producto «se incorpora directamente al pedido». Pero alguien tiene que sacar la gaseosa de la refrigeradora y llevarla a la mesa, y ese movimiento debe registrarse o el sistema dirá que la mesa ya recibió todo.</p>
+    <div class="fix"><b>Corrección</b>Introducir el concepto de <strong>estación</strong>: <code>PARRILLA</code>, <code>COCINA</code>, <code>BARRA</code>. Los ítems de barra nacen en estado <code>LISTO</code> (no <code>PENDIENTE</code>) y el mozo los marca <code>ENTREGADO</code> igual que el resto. El chef nunca los ve. Con esto también queda preparado el día que contraten un bartender.</p>
+  </div>
+
+  <div class="find media">
+    <div class="find-h"><span class="find-n">H-09</span><h4>«Notificar al mozo que registró el pedido» falla si ese mozo se fue</h4><span class="sev">Media</span></div>
+    <p>Si el mozo cerró turno, se le acabó la batería de la tablet o simplemente está en el baño, el plato se enfría en la barra y nadie se entera. Una notificación dirigida a una sola persona es un punto único de falla.</p>
+    <div class="fix"><b>Corrección</b>Doble canal: notificación dirigida al mozo asignado <em>y</em> visible en un tablero «Listos para recoger» que ven todos los mozos activos de la sede. Si un ítem lleva más de N minutos en <code>LISTO</code>, sube de intensidad visual y le llega a caja.</p>
+  </div>
+
+  <div class="find media">
+    <div class="find-h"><span class="find-n">H-10</span><h4>Las notificaciones por WebSocket se pierden si la tablet estaba bloqueada</h4><span class="sev">Media</span></div>
+    <p>Un evento de Socket.IO existe solo en el instante en que se emite. Si la tablet del mozo tenía la pantalla apagada o el navegador en segundo plano, ese aviso no volverá nunca.</p>
+    <div class="fix"><b>Corrección</b>Las notificaciones se <strong>persisten en PostgreSQL</strong> y el socket solo es el mecanismo de entrega instantánea. Al reconectar, el cliente pide sus notificaciones no leídas por HTTP y reconstruye el estado. El socket acelera; la base de datos es la verdad.</p>
+  </div>
+
+  <div class="find media">
+    <div class="find-h"><span class="find-n">H-11</span><h4>No hay división de cuenta ni pago mixto</h4><span class="sev">Media</span></div>
+    <p>Modelas un comprobante por atención. En la práctica, una mesa de seis pide dos boletas, o paga S/ 60 en efectivo y S/ 46 por Yape. Si el modelo asume un comprobante y un pago, migrar después duele.</p>
+    <div class="fix"><b>Corrección</b>Modelar desde ahora <code>atencion 1—N comprobante</code> y <code>comprobante 1—N pago</code>. La interfaz de la v1 puede permitir solo un comprobante y un pago; el esquema ya soportará lo demás sin migración.</p>
+  </div>
+
+  <div class="find media">
+    <div class="find-h"><span class="find-n">H-12</span><h4>Un solo rol para «Administrador / Caja» mezcla dos niveles de confianza</h4><span class="sev">Media</span></div>
+    <p>La dueña ve utilidades, cambia precios y anula ventas. Un cajero contratado no debería poder hacer las tres cosas. Con un solo rol, o le das todo o no le das nada.</p>
+    <div class="fix"><b>Corrección</b>Cuatro roles en la base de datos desde el inicio — <code>ADMIN</code>, <code>CAJA</code>, <code>MOZO</code>, <code>COCINA</code> — con permisos en tabla, no quemados en el código. En la v1 puedes crear un solo usuario con rol <code>ADMIN</code> y usarlo para todo; el día que contrates cajero no hay que reescribir nada.</p>
+  </div>
+
+  <div class="find media">
+    <div class="find-h"><span class="find-n">H-13</span><h4>La vista de producción agrupada, tal como la planteas, se contradice sola</h4><span class="sev">Media</span></div>
+    <p>Quieres ver «4 anticuchos pendientes» pero conservar que uno es de la mesa 1, dos de la 3 y uno de la 7. Con estado a nivel de comanda eso es imposible sin duplicar información.</p>
+    <div class="fix"><b>Corrección</b>Con estado a nivel de ítem (H-04) la vista agrupada es solo un <code>GROUP BY producto_id</code> sobre los ítems pendientes, y cada grupo se despliega mostrando sus mesas. No se mezcla nada: es la misma tabla vista de otra forma. Deja de ser opcional y pasa a ser barata.</p>
+  </div>
+
+  <div class="find ok">
+    <div class="find-h"><span class="find-n">H-14</span><h4>La Fuente Familiar 2 no tiene precio</h4><span class="sev">Resuelto</span></div>
+    <p>Un producto vendible sin precio es una venta perdida o un cobro inventado.</p>
+    <div class="fix"><b>Resuelto · S/ 96</b>Diez soles más que la Fuente Familiar 1, por los dos palos adicionales. Nace ya como <code>ACTIVO</code>. La restricción se queda igual: <code>precio</code> admite <code>NULL</code>, pero un producto con precio nulo <strong>no puede pasar a <code>ACTIVO</code></strong>, para que el próximo producto que creen sin precio no se pueda vender por accidente.</p>
+  </div>
+
+  <div class="find media">
+    <div class="find-h"><span class="find-n">H-15</span><h4>El correlativo de comprobante puede duplicarse bajo concurrencia</h4><span class="sev">Media</span></div>
+    <p>Si dos cajas emiten a la vez y el número se calcula con <code>SELECT MAX(numero)+1</code>, tarde o temprano salen dos boletas con el mismo número. Es el error clásico de todo sistema de facturación casero.</p>
+    <div class="fix"><b>Corrección</b>Tabla <code>correlativo</code> por sede + tipo + serie, incrementada dentro de la misma transacción con <code>SELECT … FOR UPDATE</code>, más un <code>UNIQUE(sede_id, tipo, serie, numero)</code> como red de seguridad.</p>
+  </div>
+
+  <div class="find baja">
+    <div class="find-h"><span class="find-n">H-16</span><h4>La carta pública leída en vivo desde PostgreSQL castiga el rendimiento</h4><span class="sev">Baja</span></div>
+    <p>Pides que la carta salga de la base de datos, lo cual es correcto. Pero si cada visitante del celular dispara una consulta, la landing pierde justo lo que quieres que tenga: velocidad.</p>
+    <div class="fix"><b>Corrección</b>Renderizado estático incremental con invalidación por etiqueta: la carta se sirve pre-generada, y cuando el admin guarda un producto se ejecuta <code>revalidateTag('carta')</code>. El visitante ve HTML estático; el cambio aparece en segundos. Lo mejor de los dos mundos.</p>
+  </div>
+
+  <div class="find baja">
+    <div class="find-h"><span class="find-n">H-17</span><h4>El video del hero pesa 4.8 MB y trae audio</h4><span class="sev">Baja</span></div>
+    <p>Tu <code>VIDEOLOGO.mp4</code> mide 2560×1440, dura 5.2 s y va a 7.5 Mbps con pista AAC. En 4G del Callao son varios segundos de pantalla negra, y el audio impide el autoplay en móvil.</p>
+    <div class="fix"><b>Corrección</b>Reencodear a 1920×1080 y 1280×720, sin pista de audio, en WebM (VP9) y MP4 (H.264), objetivo &lt; 1.5 MB; póster JPEG que se ve al instante; <code>autoplay muted loop playsinline</code>; y en móvil o con <code>prefers-reduced-motion</code> se muestra solo el póster. Lo hago en la etapa de landing.</p>
+  </div>
+
+  <div class="find baja">
+    <div class="find-h"><span class="find-n">H-18</span><h4>El orden de etapas deja la landing para el final</h4><span class="sev">Baja</span></div>
+    <p>La landing es la etapa 13 de 15. Pero es lo único que puedes mostrar a la dueña, al profesor o en redes antes de que el sistema esté terminado, y además no depende de casi nada: solo lee productos.</p>
+    <div class="fix"><b>Corrección</b>Reordenar: base de datos → catálogo → <strong>landing</strong> → autenticación → operación. Ver la <a href="#s13">hoja de ruta revisada</a>. La landing pasa a ser tu primer entregable visible, no el último.</p>
+  </div>
+
+  <div class="find baja">
+    <div class="find-h"><span class="find-n">H-19</span><h4>Nada dice qué pasa con las fotos que suben desde el admin</h4><span class="sev">Baja</span></div>
+    <p>Si el administrador sube la foto de un producto y esta se guarda en el disco del servidor, cualquier redespliegue la borra.</p>
+    <div class="fix"><b>Corrección</b>Almacenamiento de objetos externo (Cloudflare R2 o Cloudinary, ambos con capa gratuita suficiente). En la base de datos solo se guarda la URL más el <code>alt</code>, el ancho y el alto para evitar saltos de maquetación.</p>
+  </div>
+</section>
+
+<section id="s3" data-title="Mejoras al flujo">
+  <div class="sec-h"><span class="sec-n">03</span><h2>Mejoras propuestas al flujo del restaurante</h2></div>
+  <p class="sec-sub">Cinco cosas que no pediste y que, por lo que se ve en una anticuchería con rotación alta, cambian más el día a día que cualquier función del brief.</p>
+
+  <div class="grid g2">
+    <div class="card">
+      <span class="lbl">Mejora 01</span>
+      <h4>Combos como receta, no como texto</h4>
+      <p>El «Combinado 1» no es un producto suelto: es pancita + choncholí + criadilla + 1 palo. Si lo modelas como receta (<code>producto_componente</code>), la cocina recibe las partes detalladas, el ranking de productos deja de mentir y el día que quieras controlar mermas ya tienes la estructura.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Mejora 02</span>
+      <h4>Un botón «repetir lo mismo»</h4>
+      <p>En una anticuchería la segunda ronda es casi siempre igual a la primera. Un botón que duplique la comanda anterior de esa mesa ahorra al mozo el 80 % de los toques en la hora punta.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Mejora 03</span>
+      <h4>Cronómetro por ítem en cocina</h4>
+      <p>Cada tarjeta de cocina muestra cuántos minutos lleva esperando y cambia de color al pasar el umbral del producto. Es la diferencia entre «hay muchos pedidos» y «la mesa 7 lleva 22 minutos esperando».</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Mejora 04</span>
+      <h4>Cierre de caja con arqueo ciego</h4>
+      <p>Al cerrar la jornada, el cajero declara cuánto efectivo hay <em>antes</em> de ver lo que el sistema esperaba. Recién entonces aparece la diferencia. Es la práctica estándar y la única forma de que el número sirva.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Mejora 05</span>
+      <h4>La carta pública con enlace directo a WhatsApp</h4>
+      <p>Cada plato de la landing lleva un botón que abre WhatsApp con el mensaje pre-escrito («Hola Cecis, quiero 1 Fuente Familiar 1 para llevar»). Es pedido en línea sin construir pedido en línea, y funciona desde mañana.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Mejora 06</span>
+      <h4>Bloqueo de cierre por ítems pendientes</h4>
+      <p>Caja no puede emitir el comprobante si algún ítem de la mesa sigue sin precio o sin entregar. Evita el error más caro de todos: cobrar de menos y descubrirlo al cerrar la noche.</p>
+    </div>
+  </div>
+</section>
+<section id="s4" data-title="Stack tecnológico">
+  <div class="sec-h"><span class="sec-n">04</span><h2>Stack tecnológico</h2></div>
+  <p class="sec-sub">Elegido para un desarrollador de nivel intermedio que trabaja solo, con dominio y hosting propio, y que necesita que esto llegue a producción — no a una demo.</p>
+
+  <dl>
+    <div class="stack-row"><dt>Lenguaje<small>en todo el stack</small></dt><dd><em>TypeScript 5.</em> Un solo lenguaje para la landing, la intranet, la API y los scripts. Los tipos de la base de datos se generan solos y viajan hasta el botón de la tablet: si cambias una columna, el editor te muestra en rojo cada archivo que rompiste.</dd></div>
+    <div class="stack-row"><dt>Framework<small>Next.js 15 · App Router</small></dt><dd><em>Un solo proyecto</em> que sirve la landing pública, la intranet y la API. Server Components para lo que se lee, Server Actions para lo que se escribe. Menos código que Express + React separados, y despliegue único.</dd></div>
+    <div class="stack-row"><dt>Base de datos<small>PostgreSQL 16</small></dt><dd>Tu profesor tiene razón: es la elección correcta. Aquí importan cuatro cosas concretas — <em>transacciones reales</em> (una comanda entra completa o no entra), <code>NUMERIC</code> exacto para el dinero, índices parciales para la cola de cocina, y <code>pg_trgm</code> para el buscador de clientes que pediste.</dd></div>
+    <div class="stack-row"><dt>ORM<small>Prisma 6</small></dt><dd>Esquema declarativo, migraciones versionadas y tipos generados. Para las consultas de reportes se baja a SQL puro con <code>$queryRaw</code> — sin pelear con el ORM donde el ORM estorba.</dd></div>
+    <div class="stack-row"><dt>Tiempo real<small>Socket.IO 4</small></dt><dd>Reconexión automática, salas por sede y rol, y respaldo a long-polling si el WiFi del local flaquea. Se monta en un servidor Node junto a Next.js, no como servicio aparte.</dd></div>
+    <div class="stack-row"><dt>Autenticación<small>Auth.js v5 · Credentials</small></dt><dd>Sesión en cookie <code>httpOnly</code> firmada, con el rol y la sede dentro. Contraseñas con <em>Argon2id</em>. Middleware de Next protegiendo <code>/intranet/*</code> antes de que se ejecute cualquier código de página.</dd></div>
+    <div class="stack-row"><dt>Interfaz<small>Tailwind CSS 4 + shadcn/ui</small></dt><dd>Tailwind para maquetar rápido con un sistema de tokens propio (no la paleta por defecto). shadcn/ui aporta tablas, diálogos y formularios accesibles como <em>código tuyo</em>, no como dependencia que no puedes modificar.</dd></div>
+    <div class="stack-row"><dt>Animación landing<small>GSAP + Lenis</small></dt><dd>GSAP con ScrollTrigger para las secuencias de scroll y Lenis para el desplazamiento suave. Solo se carga en la landing: la intranet no importa una sola línea de esto.</dd></div>
+    <div class="stack-row"><dt>Validación<small>Zod</small></dt><dd>Un esquema por operación, usado a la vez en el formulario y en el servidor. Nunca se confía en lo que llega del cliente, aunque el cliente sea tu propia tablet.</dd></div>
+    <div class="stack-row"><dt>Estado cliente<small>TanStack Query</small></dt><dd>Caché, reintentos y actualizaciones optimistas. Cuando llega un evento del socket, invalida la consulta correspondiente en lugar de intentar sincronizar el estado a mano.</dd></div>
+    <div class="stack-row"><dt>PDF<small>@react-pdf/renderer</small></dt><dd>Comprobantes y reportes generados en el servidor, con el mismo diseño en pantalla y en papel. Formato ticket 80 mm y A4 desde la misma plantilla.</dd></div>
+    <div class="stack-row"><dt>Imágenes<small>Cloudflare R2 + next/image</small></dt><dd>Las fotos que sube el admin viven fuera del servidor y sobreviven a los redespliegues. <code>next/image</code> entrega AVIF/WebP en el tamaño exacto que pide cada pantalla.</dd></div>
+    <div class="stack-row"><dt>Pruebas<small>Vitest + Playwright</small></dt><dd>Vitest para la lógica de precios, totales, IGV y transiciones de estado — que es donde un error cuesta dinero. Playwright para tres recorridos críticos completos.</dd></div>
+  </dl>
+
+  <h3>Lo que hace falta contratar</h3>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Servicio</th><th>Recomendación</th><th>Costo aprox.</th><th>Nota</th></tr></thead>
+    <tbody>
+      <tr><td>Dominio</td><td><code>cecis.pe</code> o <code>anticucheriacecis.com</code></td><td>US$ 12–45 / año</td><td>El <code>.pe</code> da autoridad local; el <code>.com</code> es más barato.</td></tr>
+      <tr><td>Hosting de la app</td><td>VPS de 2 GB (Hostinger, DigitalOcean, Contabo) con Docker + Caddy</td><td>US$ 5–8 / mes</td><td><strong>No uses hosting compartido tipo cPanel</strong>: no corre Node ni WebSockets persistentes.</td></tr>
+      <tr><td>PostgreSQL</td><td>En el mismo VPS al inicio; Neon o Supabase si prefieres gestionado</td><td>US$ 0</td><td>Con backup diario automático a almacenamiento externo. Innegociable.</td></tr>
+      <tr><td>Almacenamiento de fotos</td><td>Cloudflare R2</td><td>US$ 0 en este volumen</td><td>10 GB gratis y sin cargo por salida de datos.</td></tr>
+      <tr><td>Correo transaccional</td><td>Resend (opcional)</td><td>US$ 0</td><td>Solo si quieres enviar el reporte diario por correo.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="note">Alternativa si prefieres cero administración de servidor: <strong>Vercel</strong> para la app + <strong>Neon</strong> para PostgreSQL + <strong>Pusher</strong> o <strong>Supabase Realtime</strong> para los eventos (Vercel no sostiene un servidor Socket.IO propio). Cuesta un poco más y ata a tres proveedores, pero eliminas el mantenimiento del VPS. Mi recomendación sigue siendo el VPS: un solo lugar, control total, y para un restaurante es más que suficiente.</div>
+</section>
+
+<section id="s5" data-title="Arquitectura">
+  <div class="sec-h"><span class="sec-n">05</span><h2>Arquitectura del sistema</h2></div>
+  <p class="sec-sub">Monolito modular. Un repositorio, un proceso, capas separadas por responsabilidad. Es la arquitectura correcta para un negocio de una a tres sedes; microservicios aquí serían un problema disfrazado de solución.</p>
+
+  <div class="blue">
+    <div class="blue-h"><span>Diagrama de despliegue</span><b>VPS · Docker Compose</b></div>
+    <pre class="mermaid">%%{init: {'theme':'base','themeVariables':{'primaryColor':'#241E19','primaryTextColor':'#EDE6DC','primaryBorderColor':'#4A3E35','lineColor':'#8A7E72','secondaryColor':'#1B1613','tertiaryColor':'#100D0B','clusterBkg':'#171310','clusterBorder':'#3A302A','fontFamily':'IBM Plex Mono, monospace','fontSize':'12px'}}}%%
+flowchart TB
+  subgraph CLI["Dispositivos en el local"]
+    T1["Tablet mozo<br/>PWA"]
+    T2["Pantalla cocina<br/>táctil"]
+    T3["PC caja<br/>navegador"]
+    T4["Celular cliente<br/>landing"]
+  end
+
+  CDN["Cloudflare<br/>DNS · TLS · caché"]
+
+  subgraph VPS["VPS · Docker Compose"]
+    CADDY["Caddy<br/>proxy inverso + HTTPS"]
+    subgraph APP["Contenedor app · Node 22"]
+      NEXT["Next.js 15<br/>landing + intranet + API"]
+      IO["Socket.IO<br/>salas por sede y rol"]
+      SRV["Capa de servicios<br/>reglas de negocio"]
+    end
+    PG[("PostgreSQL 16<br/>datos + notificaciones")]
+    BK["Backup diario<br/>pg_dump cifrado"]
+  end
+
+  R2["Cloudflare R2<br/>fotos de productos"]
+
+  T1 --> CDN
+  T2 --> CDN
+  T3 --> CDN
+  T4 --> CDN
+  CDN --> CADDY
+  CADDY --> NEXT
+  CADDY -.WebSocket.-> IO
+  NEXT --> SRV
+  IO --> SRV
+  SRV --> PG
+  PG --> BK
+  NEXT --> R2</pre>
+  </div>
+
+  <h3>Las cuatro capas</h3>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Capa</th><th>Responsabilidad</th><th>Regla</th></tr></thead>
+    <tbody>
+      <tr><td><code>app/</code> — Presentación</td><td>Rutas, páginas, componentes, formularios</td><td>No contiene reglas de negocio ni consultas SQL. Solo llama a servicios.</td></tr>
+      <tr><td><code>server/services/</code> — Dominio</td><td>«Enviar comanda», «cerrar atención», «emitir comprobante»</td><td>Aquí viven todas las reglas. Cada operación que toca varias tablas corre en una transacción.</td></tr>
+      <tr><td><code>server/repos/</code> — Datos</td><td>Prisma y SQL puro</td><td>Nunca decide nada. Solo lee y escribe.</td></tr>
+      <tr><td><code>server/realtime/</code> — Eventos</td><td>Emisión y salas de Socket.IO</td><td>Se dispara <em>después</em> de que la transacción confirma, nunca antes.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <p>Esa última regla es la que sostiene el sistema: <strong>ningún evento de tiempo real se emite dentro de una transacción</strong>. Si la transacción falla después de haber emitido, la pantalla del chef mostraría un pedido que no existe. La secuencia siempre es: escribir → confirmar → emitir.</p>
+
+  <h3>Separación landing / intranet</h3>
+  <p>Mismo proyecto, dos mundos que casi no se tocan, mediante grupos de rutas de Next:</p>
+  <div class="blue">
+    <div class="blue-h"><span>Rutas</span><b>app/</b></div>
+<pre><span class="c-c">// Público — estático, animado, indexable por Google</span>
+app/<span class="c-t">(publico)</span>/page.tsx           <span class="c-c">→ /            landing</span>
+app/<span class="c-t">(publico)</span>/carta/page.tsx     <span class="c-c">→ /carta       carta completa</span>
+app/<span class="c-t">(publico)</span>/nosotros/page.tsx  <span class="c-c">→ /nosotros    historia desde 1949</span>
+
+<span class="c-c">// Privado — dinámico, rápido, sin animaciones, sin indexar</span>
+app/<span class="c-t">(intranet)</span>/login/page.tsx    <span class="c-c">→ /login</span>
+app/<span class="c-t">(intranet)</span>/admin/**         <span class="c-c">→ /admin/…     rol ADMIN | CAJA</span>
+app/<span class="c-t">(intranet)</span>/salon/**         <span class="c-c">→ /salon/…     rol MOZO</span>
+app/<span class="c-t">(intranet)</span>/cocina/**        <span class="c-c">→ /cocina/…    rol COCINA</span>
+
+<span class="c-c">// API</span>
+app/api/socket/route.ts          <span class="c-c">→ enganche del servidor de eventos</span>
+app/api/comprobante/[id]/pdf     <span class="c-c">→ generación de PDF</span></pre>
+  </div>
+  <p>Cada grupo tiene su propio <code>layout.tsx</code>: el público carga las fuentes de display, GSAP y Lenis; el privado carga solo la interfaz de datos. <strong>Un mozo con tablet nunca descarga la librería de animación</strong>, y un visitante de la landing nunca descarga el panel de administración.</p>
+</section>
+
+<section id="s6" data-title="Autenticación">
+  <div class="sec-h"><span class="sec-n">06</span><h2>Modelo de autenticación y permisos</h2></div>
+  <p class="sec-sub">Cuatro roles, sesión firmada en cookie, verificación en tres puntos independientes. En un sistema que maneja dinero, un solo control es un control roto.</p>
+
+  <h3>Flujo de sesión</h3>
+  <ol>
+    <li>El trabajador entra a <code>/login</code> con usuario y contraseña.</li>
+    <li>El servidor busca el usuario <strong>activo</strong> y verifica el hash con Argon2id (tiempo constante).</li>
+    <li>Se crea una sesión: cookie <code>httpOnly</code> + <code>Secure</code> + <code>SameSite=Lax</code>, con <code>{ usuarioId, rol, sedeId }</code> firmado.</li>
+    <li>Se registra la fila en <code>sesion</code> — así el admin puede <em>cerrar sesiones remotamente</em>, cosa que un JWT puro no permite.</li>
+    <li>El middleware de Next valida la cookie en cada petición a <code>/intranet</code> y redirige según el rol: MOZO → <code>/salon</code>, COCINA → <code>/cocina</code>, ADMIN y CAJA → <code>/admin</code>.</li>
+    <li>Duración: 12 horas para mozo y cocina (un turno), 8 horas con renovación por actividad para caja y admin.</li>
+  </ol>
+
+  <h3>Los tres puntos de verificación</h3>
+  <div class="grid g3">
+    <div class="card"><span class="lbl">Punto 1 · Ruta</span><h4>Middleware</h4><p>Corta el acceso a la URL antes de ejecutar nada. Barato y temprano, pero no basta: protege pantallas, no datos.</p></div>
+    <div class="card"><span class="lbl">Punto 2 · Operación</span><h4>Servicio</h4><p>Cada servicio recibe la sesión y comprueba el permiso concreto. <code>anularItem()</code> exige <code>ADMIN</code> o <code>CAJA</code>, sin importar desde dónde se llame.</p></div>
+    <div class="card"><span class="lbl">Punto 3 · Datos</span><h4>Consulta</h4><p>Toda consulta lleva <code>sede_id</code> de la sesión. Un usuario de la sede 1 no puede leer datos de la sede 2 ni manipulando el ID en la URL.</p></div>
+  </div>
+
+  <h3>Matriz de permisos</h3>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Acción</th><th>Admin</th><th>Caja</th><th>Mozo</th><th>Cocina</th></tr></thead>
+    <tbody>
+      <tr><td>Ver carta y productos</td><td>Sí</td><td>Sí</td><td>Sí</td><td>Sí</td></tr>
+      <tr><td>Crear / editar productos y precios</td><td>Sí</td><td>—</td><td>—</td><td>—</td></tr>
+      <tr><td>Marcar producto agotado</td><td>Sí</td><td>Sí</td><td>—</td><td>Sí</td></tr>
+      <tr><td>Abrir atención y tomar pedido</td><td>Sí</td><td>Sí</td><td>Sí</td><td>—</td></tr>
+      <tr><td>Cambiar estado de preparación</td><td>Sí</td><td>—</td><td>—</td><td>Sí</td></tr>
+      <tr><td>Marcar entregado</td><td>Sí</td><td>Sí</td><td>Sí</td><td>—</td></tr>
+      <tr><td>Asignar precio a ítem fuera de carta</td><td>Sí</td><td>Sí</td><td>—</td><td>—</td></tr>
+      <tr><td>Anular ítem pendiente</td><td>Sí</td><td>Sí</td><td>Propio</td><td>—</td></tr>
+      <tr><td>Anular ítem en preparación o posterior</td><td>Sí</td><td>Sí</td><td>—</td><td>—</td></tr>
+      <tr><td>Emitir y anular comprobantes</td><td>Sí</td><td>Sí</td><td>—</td><td>—</td></tr>
+      <tr><td>Abrir y cerrar jornada de caja</td><td>Sí</td><td>Sí</td><td>—</td><td>—</td></tr>
+      <tr><td>Ver reportes y utilidad</td><td>Sí</td><td>Día actual</td><td>—</td><td>—</td></tr>
+      <tr><td>Gestionar trabajadores y sedes</td><td>Sí</td><td>—</td><td>—</td><td>—</td></tr>
+      <tr><td>Ver historial completo</td><td>Sí</td><td>Jornada</td><td>24 h propias</td><td>Turno</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>Reglas de seguridad no negociables</h3>
+  <ul>
+    <li>Las contraseñas se guardan solo como hash <strong>Argon2id</strong>. No hay ninguna ruta en el sistema que devuelva una contraseña.</li>
+    <li>Desactivar un trabajador (<code>activo = false</code>) <strong>revoca sus sesiones abiertas</strong> en el acto. Sin esto, un mozo despedido sigue tomando pedidos hasta que expire la cookie.</li>
+    <li>Nunca se borra un usuario. El ID se conserva para siempre porque de él cuelgan pedidos, ventas y anulaciones.</li>
+    <li>Límite de intentos: 5 fallos por usuario en 15 minutos, con bloqueo temporal y registro en auditoría.</li>
+    <li>El login de la intranet no revela si falló el usuario o la contraseña.</li>
+    <li>Toda acción sensible — anular, cambiar precio, cerrar caja, activar o desactivar personal — deja fila en <code>auditoria</code> con datos antes y después.</li>
+    <li>PIN corto opcional para el mozo: usuario y contraseña al inicio del turno, y PIN de 4 dígitos para reactivar la tablet tras el bloqueo. Comodidad sin dejar la sesión abierta a cualquiera.</li>
+  </ul>
+</section>
+<section id="s7" data-title="Modelo entidad-relación">
+  <div class="sec-h"><span class="sec-n">07</span><h2>Modelo entidad-relación</h2></div>
+  <p class="sec-sub">Veinticinco tablas en cinco dominios. No es la lista que diste convertida en tablas: es el resultado de resolver los diecinueve hallazgos y de normalizar hasta 3FN, con dos desnormalizaciones deliberadas que explico abajo.</p>
+
+  <div class="blue">
+    <div class="blue-h"><span>Diagrama entidad-relación</span><b>PostgreSQL 16</b></div>
+    <pre class="mermaid">%%{init: {'theme':'base','themeVariables':{'primaryColor':'#241E19','primaryTextColor':'#EDE6DC','primaryBorderColor':'#4A3E35','lineColor':'#8A7E72','secondaryColor':'#1B1613','tertiaryColor':'#100D0B','fontFamily':'IBM Plex Mono, monospace','fontSize':'11px'}}}%%
+erDiagram
+  SEDE ||--o{ MESA : "tiene"
+  SEDE ||--o{ USUARIO : "emplea"
+  SEDE ||--o{ ATENCION : "registra"
+  SEDE ||--o{ JORNADA_CAJA : "abre"
+  SEDE ||--o{ COMPROBANTE : "emite"
+  ROL ||--o{ USUARIO : "clasifica"
+  MESA ||--o{ ATENCION : "aloja"
+  MESA ||--o{ RESERVA : "reserva"
+  JORNADA_CAJA ||--o{ ATENCION : "agrupa"
+  USUARIO ||--o{ ATENCION : "atiende"
+  USUARIO ||--o{ COMANDA : "registra"
+  ATENCION ||--o{ COMANDA : "acumula"
+  COMANDA ||--o{ COMANDA_ITEM : "contiene"
+  COMANDA_ITEM ||--o{ ITEM_EVENTO : "traza"
+  CATEGORIA ||--o{ PRODUCTO : "agrupa"
+  PRODUCTO |o--o{ COMANDA_ITEM : "referencia"
+  PRODUCTO ||--o{ PRODUCTO_PRECIO : "historia"
+  PRODUCTO ||--o{ PRODUCTO_COMPONENTE : "compone"
+  ATENCION ||--o{ COMPROBANTE : "factura"
+  CLIENTE |o--o{ COMPROBANTE : "identifica"
+  COMPROBANTE ||--o{ COMPROBANTE_DETALLE : "detalla"
+  COMPROBANTE ||--o{ PAGO : "cobra"
+  METODO_PAGO ||--o{ PAGO : "clasifica"
+  JORNADA_CAJA ||--o{ MOVIMIENTO_CAJA : "mueve"
+  USUARIO ||--o{ NOTIFICACION : "recibe"
+  USUARIO ||--o{ AUDITORIA : "ejecuta"
+
+  ATENCION {
+    bigint id PK
+    bigint sede_id FK
+    bigint mesa_id FK "nulo si es para llevar"
+    bigint jornada_id FK
+    bigint mozo_id FK
+    text tipo "MESA | LLEVAR"
+    text nombre_referencia "para llamar al cliente"
+    text estado "ABIERTA|POR_COBRAR|CERRADA|ANULADA"
+    timestamptz abierta_en
+    timestamptz cerrada_en
+  }
+  COMANDA_ITEM {
+    bigint id PK
+    bigint comanda_id FK
+    bigint producto_id FK "nulo si es fuera de carta"
+    text descripcion_libre "solo fuera de carta"
+    text nombre_snapshot "nombre al momento de vender"
+    numeric precio_unitario "copia historica"
+    boolean precio_definido
+    smallint cantidad
+    text estado
+    text estacion "PARRILLA|COCINA|BARRA"
+    text observacion
+    timestamptz listo_en
+  }
+  PRODUCTO {
+    bigint id PK
+    bigint categoria_id FK
+    text nombre
+    numeric precio "nulo bloquea activacion"
+    boolean requiere_preparacion
+    text estacion
+    text estado "ACTIVO|AGOTADO|INACTIVO"
+    boolean visible_carta
+  }
+  COMPROBANTE {
+    bigint id PK
+    bigint atencion_id FK
+    bigint cliente_id FK "opcional"
+    text tipo "BOLETA|FACTURA|NOTA_INTERNA"
+    text serie
+    int numero
+    numeric base_imponible
+    numeric igv
+    numeric total
+    text estado
+  }</pre>
+  </div>
+
+  <h3>Las dos desnormalizaciones deliberadas</h3>
+  <div class="grid g2">
+    <div class="card">
+      <span class="lbl">Copia 01</span>
+      <h4>Precio y nombre congelados en el ítem</h4>
+      <p>Tú pediste conservar el precio histórico. Yo agrego el <em>nombre</em>: si mañana «Porción de anticucho» pasa a llamarse «Anticucho clásico», la boleta de anoche debe seguir diciendo lo que el cliente compró. Cada <code>comanda_item</code> guarda su propio <code>nombre_snapshot</code> y <code>precio_unitario</code>.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Copia 02</span>
+      <h4>Datos del cliente congelados en el comprobante</h4>
+      <p>El comprobante guarda nombre y documento tal como estaban al emitirlo, además del <code>cliente_id</code>. Si el cliente corrige su nombre el año que viene, las boletas anteriores no cambian. Un comprobante emitido es un hecho, no una consulta.</p>
+    </div>
+  </div>
+
+  <h3>Inventario de tablas</h3>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Dominio</th><th>Tabla</th><th>Para qué</th></tr></thead>
+    <tbody>
+      <tr><td rowspan="6">Organización</td><td><code>sede</code></td><td>Callao, Fundo La Chalaca y las que vengan</td></tr>
+      <tr><td><code>rol</code></td><td>ADMIN · CAJA · MOZO · COCINA</td></tr>
+      <tr><td><code>usuario</code></td><td>Trabajadores. Nunca se borran, solo <code>activo = false</code></td></tr>
+      <tr><td><code>sesion</code></td><td>Sesiones activas, con la sede activa; permite revocarlas</td></tr>
+      <tr><td><code>usuario_sede</code></td><td>A qué locales entra cada persona. Admin y caja: los dos. Mozo y cocina: ninguno extra</td></tr>
+      <tr><td><code>configuracion</code></td><td>Clave-valor JSONB por sede: horarios, IGV, textos de la landing</td></tr>
+      <tr><td rowspan="4">Catálogo</td><td><code>categoria</code></td><td>Parrilla · Combinados · Fuentes · Bebidas</td></tr>
+      <tr><td><code>producto</code></td><td>Los 13 productos actuales y los que vengan</td></tr>
+      <tr><td><code>producto_precio</code></td><td>Historial de precios con vigencia y quién lo cambió</td></tr>
+      <tr><td><code>producto_componente</code></td><td>Qué trae cada combo y cada fuente familiar</td></tr>
+      <tr><td rowspan="6">Operación</td><td><code>mesa</code></td><td>Mesas por sede; el estado se deriva, no se escribe</td></tr>
+      <tr><td><code>reserva</code></td><td>Reserva mínima con tolerancia y expiración</td></tr>
+      <tr><td><code>atencion</code></td><td>La cuenta de una mesa o un pedido para llevar</td></tr>
+      <tr><td><code>comanda</code></td><td>Cada envío a cocina dentro de la misma atención</td></tr>
+      <tr><td><code>comanda_item</code></td><td><strong>La tabla central del sistema.</strong> Aquí vive el estado</td></tr>
+      <tr><td><code>item_evento</code></td><td>Traza de cada cambio de estado: quién y cuándo</td></tr>
+      <tr><td rowspan="6">Comercial</td><td><code>cliente</code></td><td>Opcional, con búsqueda por trigramas</td></tr>
+      <tr><td><code>comprobante</code></td><td>Boleta o factura interna, con serie y correlativo</td></tr>
+      <tr><td><code>comprobante_detalle</code></td><td>Líneas congeladas del comprobante</td></tr>
+      <tr><td><code>metodo_pago</code></td><td>Efectivo · Yape · Plin · Tarjeta · Transferencia</td></tr>
+      <tr><td><code>pago</code></td><td>Uno o varios por comprobante (pago mixto)</td></tr>
+      <tr><td><code>correlativo</code></td><td>Numeración segura bajo concurrencia</td></tr>
+      <tr><td rowspan="5">Control</td><td><code>jornada_caja</code></td><td>Apertura, arqueo y cierre. Define qué es «hoy»</td></tr>
+      <tr><td><code>movimiento_caja</code></td><td>Ingresos y egresos que no son ventas</td></tr>
+      <tr><td><code>notificacion</code></td><td>Avisos persistentes; el socket solo los acelera</td></tr>
+      <tr><td><code>auditoria</code></td><td>Quién anuló, cambió un precio o cerró caja</td></tr>
+      <tr><td><code>galeria_imagen</code></td><td>Fotos de la landing administrables</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="s8" data-title="Esquema PostgreSQL">
+  <div class="sec-h"><span class="sec-n">08</span><h2>Diseño de PostgreSQL</h2></div>
+  <p class="sec-sub">DDL del núcleo. No es pseudocódigo: es el archivo que abre la etapa 1 del desarrollo. Las restricciones están en la base de datos, no solo en los formularios — porque un formulario se puede saltar y una restricción no.</p>
+
+  <div class="blue">
+    <div class="blue-h"><span>01 · Extensiones, tipos y catálogo</span><b>schema.sql</b></div>
+<pre><span class="c-c">-- Extensiones necesarias</span>
+CREATE EXTENSION IF NOT EXISTS pg_trgm;    <span class="c-c">-- buscador de clientes por similitud</span>
+CREATE EXTENSION IF NOT EXISTS unaccent;   <span class="c-c">-- "Rodriguez" encuentra "Rodríguez"</span>
+CREATE EXTENSION IF NOT EXISTS citext;     <span class="c-c">-- usuarios sin distinguir mayúsculas</span>
+
+<span class="c-c">-- unaccent() no es IMMUTABLE; se envuelve para poder indexarla</span>
+CREATE OR REPLACE FUNCTION f_norm(t text) RETURNS text
+  LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS
+  $$ SELECT lower(public.unaccent('public.unaccent', t)) $$;
+
+<span class="c-c">-- Tipos enumerados: el motor rechaza cualquier valor fuera de la lista</span>
+CREATE TYPE rol_codigo         AS ENUM ('ADMIN','CAJA','MOZO','COCINA');
+CREATE TYPE estado_producto    AS ENUM ('ACTIVO','AGOTADO','INACTIVO');
+CREATE TYPE estacion_prep      AS ENUM ('PARRILLA','COCINA','BARRA');
+CREATE TYPE tipo_atencion      AS ENUM ('MESA','LLEVAR');
+CREATE TYPE estado_atencion    AS ENUM ('ABIERTA','POR_COBRAR','CERRADA','ANULADA');
+CREATE TYPE estado_item        AS ENUM ('PENDIENTE','EN_PREPARACION','LISTO','ENTREGADO','ANULADO');
+CREATE TYPE tipo_comprobante   AS ENUM ('BOLETA','FACTURA','NOTA_INTERNA');
+CREATE TYPE estado_comprobante AS ENUM ('EMITIDO','ANULADO');
+CREATE TYPE tipo_documento     AS ENUM ('SIN_DOC','DNI','RUC','CE','PASAPORTE');
+CREATE TYPE estado_reserva     AS ENUM ('VIGENTE','CUMPLIDA','EXPIRADA','CANCELADA');
+
+<span class="c-c">-- ─────────────── ORGANIZACIÓN ───────────────</span>
+CREATE TABLE sede (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre       text        NOT NULL,
+  direccion    text        NOT NULL,
+  distrito     text        NOT NULL DEFAULT 'Callao',
+  telefono     text,
+  whatsapp     text,
+  zona_horaria text        NOT NULL DEFAULT 'America/Lima',
+  activa       boolean     NOT NULL DEFAULT true,
+  creado_en    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE rol (
+  id      smallint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  codigo  rol_codigo NOT NULL UNIQUE,
+  nombre  text       NOT NULL
+);
+
+CREATE TABLE usuario (
+  id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sede_id        bigint   NOT NULL REFERENCES sede(id),
+  rol_id         smallint NOT NULL REFERENCES rol(id),
+  nombres        text     NOT NULL,
+  apellidos      text     NOT NULL,
+  username       citext   NOT NULL UNIQUE,        <span class="c-c">-- único de por vida, aunque esté inactivo</span>
+  password_hash  text     NOT NULL,               <span class="c-c">-- Argon2id, nunca la contraseña</span>
+  pin_hash       text,                            <span class="c-c">-- PIN corto opcional del mozo</span>
+  telefono       text,
+  activo         boolean  NOT NULL DEFAULT true,  <span class="c-c">-- baja lógica: jamás se borra la fila</span>
+  ultimo_acceso  timestamptz,
+  creado_en      timestamptz NOT NULL DEFAULT now(),
+  actualizado_en timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_usuario_sede_activo ON usuario (sede_id) WHERE activo;
+
+<span class="c-c">-- ★ Cambio de sede desde la plataforma (negocio familiar: ven los dos locales).</span>
+<span class="c-c">-- MOZO y COCINA no llevan filas aquí: están físicamente en una sola sede.</span>
+CREATE TABLE usuario_sede (
+  usuario_id bigint NOT NULL REFERENCES usuario(id) ON DELETE CASCADE,
+  sede_id    bigint NOT NULL REFERENCES sede(id),
+  PRIMARY KEY (usuario_id, sede_id)
+);
+
+<span class="c-c">-- ─────────────── CATÁLOGO ───────────────</span>
+CREATE TABLE categoria (
+  id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre   text     NOT NULL,
+  slug     text     NOT NULL UNIQUE,
+  orden    smallint NOT NULL DEFAULT 0,
+  activa   boolean  NOT NULL DEFAULT true
+);
+
+CREATE TABLE producto (
+  id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  categoria_id        bigint          NOT NULL REFERENCES categoria(id),
+  nombre              text            NOT NULL,
+  slug                text            NOT NULL UNIQUE,
+  descripcion_corta   text,                       <span class="c-c">-- "Incluye papas" — sale en la carta</span>
+  descripcion         text,
+  imagen_url          text,
+  imagen_ancho        int,
+  imagen_alto         int,                        <span class="c-c">-- evita saltos de maquetación en la landing</span>
+  precio              numeric(10,2),              <span class="c-c">-- NULL = precio por definir (Fuente Familiar 2)</span>
+  requiere_preparacion boolean        NOT NULL DEFAULT true,
+  estacion            estacion_prep   NOT NULL DEFAULT 'PARRILLA',
+  estado              estado_producto NOT NULL DEFAULT 'INACTIVO',
+  visible_carta       boolean         NOT NULL DEFAULT true,
+  afecto_igv          boolean         NOT NULL DEFAULT true,
+  es_combo            boolean         NOT NULL DEFAULT false,
+  orden               smallint        NOT NULL DEFAULT 0,
+  creado_en           timestamptz     NOT NULL DEFAULT now(),
+  actualizado_en      timestamptz     NOT NULL DEFAULT now(),
+
+  <span class="c-c">-- H-14: un producto sin precio no puede venderse. Lo impide el motor.</span>
+  CONSTRAINT chk_precio_activo   CHECK (estado &lt;&gt; 'ACTIVO' OR precio IS NOT NULL),
+  CONSTRAINT chk_precio_positivo CHECK (precio IS NULL OR precio &gt; 0),
+  <span class="c-c">-- H-08: lo que no se prepara nace en barra</span>
+  CONSTRAINT chk_estacion_barra  CHECK (requiere_preparacion OR estacion = 'BARRA')
+);
+CREATE INDEX idx_producto_carta ON producto (categoria_id, orden)
+  WHERE visible_carta AND estado &lt;&gt; 'INACTIVO';
+
+<span class="c-c">-- Historial de precios: para auditar, no para calcular ventas pasadas</span>
+CREATE TABLE producto_precio (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  producto_id   bigint        NOT NULL REFERENCES producto(id),
+  precio        numeric(10,2) NOT NULL CHECK (precio &gt; 0),
+  vigente_desde timestamptz   NOT NULL DEFAULT now(),
+  vigente_hasta timestamptz,
+  usuario_id    bigint        NOT NULL REFERENCES usuario(id),
+  motivo        text
+);
+CREATE INDEX idx_precio_vigente ON producto_precio (producto_id) WHERE vigente_hasta IS NULL;
+
+<span class="c-c">-- Qué trae el Combinado 1, el Mixto 2, la Fuente Familiar…</span>
+CREATE TABLE producto_componente (
+  id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  combo_id        bigint   NOT NULL REFERENCES producto(id) ON DELETE CASCADE,
+  componente_id   bigint   REFERENCES producto(id),  <span class="c-c">-- NULL si es texto libre</span>
+  descripcion     text     NOT NULL,                 <span class="c-c">-- "1 palo de anticucho"</span>
+  cantidad        numeric(6,2) NOT NULL DEFAULT 1,
+  orden           smallint NOT NULL DEFAULT 0
+);</pre>
+  </div>
+
+  <div class="blue">
+    <div class="blue-h"><span>02 · Salón y operación</span><b>schema.sql</b></div>
+<pre><span class="c-c">-- ─────────────── SALÓN ───────────────</span>
+<span class="c-c">-- H-05: la mesa NO guarda su estado. Se deriva. Ver la vista v_mesa más abajo.</span>
+CREATE TABLE mesa (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sede_id    bigint   NOT NULL REFERENCES sede(id),
+  numero     smallint NOT NULL,
+  nombre     text,                    <span class="c-c">-- "Terraza 2", opcional</span>
+  capacidad  smallint NOT NULL DEFAULT 4,
+  zona       text,                    <span class="c-c">-- Salón · Terraza · Barra</span>
+  activa     boolean  NOT NULL DEFAULT true,
+  creado_en  timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX uq_mesa_numero ON mesa (sede_id, numero) WHERE activa;
+
+CREATE TABLE reserva (
+  id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sede_id        bigint         NOT NULL REFERENCES sede(id),
+  mesa_id        bigint         REFERENCES mesa(id),
+  nombre_cliente text           NOT NULL,
+  telefono       text,
+  personas       smallint       NOT NULL DEFAULT 2,
+  para_cuando    timestamptz    NOT NULL,
+  tolerancia_min smallint       NOT NULL DEFAULT 30,   <span class="c-c">-- H-07: expira sola</span>
+  estado         estado_reserva NOT NULL DEFAULT 'VIGENTE',
+  creado_por     bigint         NOT NULL REFERENCES usuario(id),
+  creado_en      timestamptz    NOT NULL DEFAULT now()
+);
+
+<span class="c-c">-- ─────────────── CAJA: define qué es "hoy" (H-02) ───────────────</span>
+CREATE TABLE jornada_caja (
+  id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sede_id           bigint        NOT NULL REFERENCES sede(id),
+  abierta_por       bigint        NOT NULL REFERENCES usuario(id),
+  abierta_en        timestamptz   NOT NULL DEFAULT now(),
+  monto_inicial     numeric(10,2) NOT NULL DEFAULT 0,
+  cerrada_por       bigint        REFERENCES usuario(id),
+  cerrada_en        timestamptz,
+  efectivo_declarado numeric(10,2),   <span class="c-c">-- arqueo ciego: se declara antes de ver</span>
+  efectivo_esperado  numeric(10,2),
+  diferencia         numeric(10,2) GENERATED ALWAYS AS
+                     (efectivo_declarado - efectivo_esperado) STORED,
+  observacion        text
+);
+<span class="c-c">-- Una sola jornada abierta por sede, garantizado por el motor</span>
+CREATE UNIQUE INDEX uq_jornada_abierta ON jornada_caja (sede_id) WHERE cerrada_en IS NULL;
+
+<span class="c-c">-- ─────────────── ATENCIÓN: la cuenta de la mesa ───────────────</span>
+CREATE TABLE atencion (
+  id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sede_id           bigint          NOT NULL REFERENCES sede(id),
+  jornada_id        bigint          NOT NULL REFERENCES jornada_caja(id),
+  tipo              tipo_atencion   NOT NULL,
+  mesa_id           bigint          REFERENCES mesa(id),
+  nombre_referencia text,                       <span class="c-c">-- "Pedido: José" — para llamarlo</span>
+  mozo_id           bigint          REFERENCES usuario(id),
+  comensales        smallint,
+  estado            estado_atencion NOT NULL DEFAULT 'ABIERTA',
+  abierta_en        timestamptz     NOT NULL DEFAULT now(),
+  cerrada_en        timestamptz,
+  anulada_por       bigint          REFERENCES usuario(id),
+  motivo_anulacion  text,
+
+  <span class="c-c">-- Mesa exige mesa_id; para llevar exige nombre para llamar al cliente</span>
+  CONSTRAINT chk_tipo_mesa   CHECK (tipo &lt;&gt; 'MESA'   OR mesa_id IS NOT NULL),
+  CONSTRAINT chk_tipo_llevar CHECK (tipo &lt;&gt; 'LLEVAR' OR nombre_referencia IS NOT NULL)
+);
+<span class="c-c">-- ★ La garantía más importante del sistema: una sola cuenta abierta por mesa.</span>
+<span class="c-c">-- Ni una condición de carrera ni un doble clic pueden abrir dos.</span>
+CREATE UNIQUE INDEX uq_atencion_mesa_abierta ON atencion (mesa_id)
+  WHERE estado IN ('ABIERTA','POR_COBRAR') AND mesa_id IS NOT NULL;
+CREATE INDEX idx_atencion_abierta ON atencion (sede_id, abierta_en DESC)
+  WHERE estado IN ('ABIERTA','POR_COBRAR');
+CREATE INDEX idx_atencion_jornada ON atencion (jornada_id);
+
+<span class="c-c">-- Cada envío a cocina de la misma mesa (H-25 del brief: agregar después)</span>
+CREATE TABLE comanda (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  atencion_id bigint      NOT NULL REFERENCES atencion(id) ON DELETE CASCADE,
+  numero      smallint    NOT NULL,          <span class="c-c">-- 1ª, 2ª, 3ª ronda de esa mesa</span>
+  usuario_id  bigint      NOT NULL REFERENCES usuario(id),
+  nota        text,
+  creado_en   timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (atencion_id, numero)
+);
+
+<span class="c-c">-- ★ TABLA CENTRAL. Aquí vive el estado (H-04) y el precio histórico.</span>
+CREATE TABLE comanda_item (
+  id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  comanda_id       bigint        NOT NULL REFERENCES comanda(id) ON DELETE CASCADE,
+  producto_id      bigint        REFERENCES producto(id),  <span class="c-c">-- NULL = fuera de carta</span>
+  descripcion_libre text,                                  <span class="c-c">-- "Rachi con mollejitas"</span>
+
+  <span class="c-c">-- Copias congeladas: la boleta de hoy no cambia si mañana cambia el producto</span>
+  nombre_snapshot  text          NOT NULL,
+  precio_unitario  numeric(10,2),
+  precio_definido  boolean       NOT NULL DEFAULT true,
+  afecto_igv       boolean       NOT NULL DEFAULT true,
+
+  cantidad         smallint      NOT NULL CHECK (cantidad &gt; 0),
+  observacion      text,                                   <span class="c-c">-- "Uno sin mucha sal"</span>
+  estacion         estacion_prep NOT NULL,
+  estado           estado_item   NOT NULL DEFAULT 'PENDIENTE',
+
+  iniciado_en      timestamptz,
+  listo_en         timestamptz,
+  entregado_en     timestamptz,
+  anulado_en       timestamptz,
+  anulado_por      bigint        REFERENCES usuario(id),
+  motivo_anulacion text,
+  precio_asignado_por bigint     REFERENCES usuario(id),
+  precio_asignado_en  timestamptz,
+  creado_en        timestamptz   NOT NULL DEFAULT now(),
+
+  <span class="c-c">-- O es un producto de la carta, o es fuera de carta. Nunca las dos cosas.</span>
+  CONSTRAINT chk_origen CHECK (
+    (producto_id IS NOT NULL AND descripcion_libre IS NULL) OR
+    (producto_id IS NULL     AND descripcion_libre IS NOT NULL)
+  ),
+  <span class="c-c">-- H-06: si el precio está definido, tiene que existir</span>
+  CONSTRAINT chk_precio_def CHECK (NOT precio_definido OR precio_unitario IS NOT NULL),
+  <span class="c-c">-- Anular exige motivo. Siempre.</span>
+  CONSTRAINT chk_anulacion CHECK (
+    estado &lt;&gt; 'ANULADO' OR (motivo_anulacion IS NOT NULL AND anulado_por IS NOT NULL)
+  )
+);
+
+<span class="c-c">-- ★ Índice parcial: la pantalla de cocina consulta solo lo pendiente.</span>
+<span class="c-c">-- El índice no crece con el historial; en 3 años seguirá siendo diminuto.</span>
+CREATE INDEX idx_cola_cocina ON comanda_item (estacion, creado_en)
+  WHERE estado IN ('PENDIENTE','EN_PREPARACION');
+<span class="c-c">-- Alerta de caja: ítems fuera de carta esperando precio</span>
+CREATE INDEX idx_sin_precio ON comanda_item (comanda_id) WHERE NOT precio_definido;
+CREATE INDEX idx_item_comanda ON comanda_item (comanda_id);
+CREATE INDEX idx_item_producto ON comanda_item (producto_id) WHERE producto_id IS NOT NULL;
+
+<span class="c-c">-- Traza completa: quién movió cada ítem y cuándo</span>
+CREATE TABLE item_evento (
+  id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  item_id        bigint      NOT NULL REFERENCES comanda_item(id) ON DELETE CASCADE,
+  estado_anterior estado_item,
+  estado_nuevo   estado_item NOT NULL,
+  usuario_id     bigint      NOT NULL REFERENCES usuario(id),
+  creado_en      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_evento_item ON item_evento (item_id, creado_en);</pre>
+  </div>
+
+  <div class="blue">
+    <div class="blue-h"><span>03 · Clientes, comprobantes y control</span><b>schema.sql</b></div>
+<pre><span class="c-c">-- ─────────────── CLIENTES ───────────────</span>
+CREATE TABLE cliente (
+  id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  tipo_documento   tipo_documento NOT NULL DEFAULT 'SIN_DOC',
+  numero_documento text,
+  nombre           text           NOT NULL,   <span class="c-c">-- nombre o razón social</span>
+  telefono         text,
+  email            citext,
+  direccion        text,
+  activo           boolean        NOT NULL DEFAULT true,
+  creado_en        timestamptz    NOT NULL DEFAULT now(),
+
+  <span class="c-c">-- Regla del brief §34: documento y nombre viajan juntos</span>
+  CONSTRAINT chk_doc CHECK (
+    (tipo_documento = 'SIN_DOC' AND numero_documento IS NULL) OR
+    (tipo_documento &lt;&gt; 'SIN_DOC' AND numero_documento IS NOT NULL)
+  ),
+  CONSTRAINT chk_dni CHECK (tipo_documento &lt;&gt; 'DNI' OR numero_documento ~ '^[0-9]{8}$'),
+  CONSTRAINT chk_ruc CHECK (tipo_documento &lt;&gt; 'RUC' OR numero_documento ~ '^(10|20|15|17)[0-9]{9}$')
+);
+<span class="c-c">-- Sin duplicados: un DNI, un cliente</span>
+CREATE UNIQUE INDEX uq_cliente_doc ON cliente (tipo_documento, numero_documento)
+  WHERE numero_documento IS NOT NULL;
+
+<span class="c-c">-- ★ Buscador con autocompletado del brief §31.</span>
+<span class="c-c">-- Con trigramas, "Car" encuentra "Carlos" y también "Ricardo"; y tolera tildes.</span>
+CREATE INDEX idx_cliente_nombre_trgm ON cliente USING gin (f_norm(nombre) gin_trgm_ops);
+CREATE INDEX idx_cliente_doc_prefijo ON cliente (numero_documento text_pattern_ops);
+
+<span class="c-c">-- Consulta que alimenta el autocompletado (a partir de 3 caracteres):</span>
+<span class="c-c">--   SELECT id, nombre, tipo_documento, numero_documento</span>
+<span class="c-c">--   FROM cliente</span>
+<span class="c-c">--   WHERE activo AND (f_norm(nombre) % f_norm($1) OR numero_documento LIKE $1 || '%')</span>
+<span class="c-c">--   ORDER BY similarity(f_norm(nombre), f_norm($1)) DESC LIMIT 8;</span>
+
+<span class="c-c">-- ─────────────── COMPROBANTES ───────────────</span>
+<span class="c-c">-- H-15: numeración a prueba de concurrencia</span>
+CREATE TABLE correlativo (
+  sede_id       bigint           NOT NULL REFERENCES sede(id),
+  tipo          tipo_comprobante NOT NULL,
+  serie         text             NOT NULL,      <span class="c-c">-- B001, F001</span>
+  ultimo_numero int              NOT NULL DEFAULT 0,
+  PRIMARY KEY (sede_id, tipo, serie)
+);
+<span class="c-c">-- Uso: SELECT … FOR UPDATE dentro de la misma transacción que inserta.</span>
+
+CREATE TABLE comprobante (
+  id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sede_id        bigint             NOT NULL REFERENCES sede(id),
+  atencion_id    bigint             NOT NULL REFERENCES atencion(id),
+  jornada_id     bigint             NOT NULL REFERENCES jornada_caja(id),
+  tipo           tipo_comprobante   NOT NULL,
+  serie          text               NOT NULL,
+  numero         int                NOT NULL,
+  cliente_id     bigint             REFERENCES cliente(id),
+
+  <span class="c-c">-- Copia congelada de los datos del cliente al momento de emitir</span>
+  cliente_nombre text,
+  cliente_tipo_doc tipo_documento   NOT NULL DEFAULT 'SIN_DOC',
+  cliente_doc    text,
+
+  base_imponible numeric(10,2)      NOT NULL,
+  igv            numeric(10,2)      NOT NULL,
+  descuento      numeric(10,2)      NOT NULL DEFAULT 0,
+  propina        numeric(10,2)      NOT NULL DEFAULT 0,
+  total          numeric(10,2)      NOT NULL,
+  estado         estado_comprobante NOT NULL DEFAULT 'EMITIDO',
+  emitido_por    bigint             NOT NULL REFERENCES usuario(id),
+  emitido_en     timestamptz        NOT NULL DEFAULT now(),
+  anulado_por    bigint             REFERENCES usuario(id),
+  motivo_anulacion text,
+
+  <span class="c-c">-- Reservado para la futura integración con SUNAT. Hoy siempre NULL.</span>
+  sunat_estado   text,
+  sunat_hash     text,
+  sunat_xml_url  text,
+
+  <span class="c-c">-- §34: si se identifica al cliente, nombre y documento van juntos</span>
+  CONSTRAINT chk_ident CHECK (
+    (cliente_tipo_doc = 'SIN_DOC' AND cliente_doc IS NULL) OR
+    (cliente_tipo_doc &lt;&gt; 'SIN_DOC' AND cliente_doc IS NOT NULL AND cliente_nombre IS NOT NULL)
+  ),
+  <span class="c-c">-- §35: la factura exige RUC</span>
+  CONSTRAINT chk_factura CHECK (tipo &lt;&gt; 'FACTURA' OR cliente_tipo_doc = 'RUC'),
+  CONSTRAINT chk_total   CHECK (total = base_imponible + igv - descuento + propina),
+  UNIQUE (sede_id, tipo, serie, numero)
+);
+CREATE INDEX idx_comp_jornada ON comprobante (jornada_id);
+CREATE INDEX idx_comp_fecha   ON comprobante (sede_id, emitido_en DESC);
+CREATE INDEX idx_comp_cliente ON comprobante (cliente_id) WHERE cliente_id IS NOT NULL;
+
+CREATE TABLE comprobante_detalle (
+  id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  comprobante_id  bigint        NOT NULL REFERENCES comprobante(id) ON DELETE CASCADE,
+  item_id         bigint        REFERENCES comanda_item(id),
+  descripcion     text          NOT NULL,      <span class="c-c">-- congelada</span>
+  cantidad        smallint      NOT NULL,
+  precio_unitario numeric(10,2) NOT NULL,
+  importe         numeric(10,2) NOT NULL
+);
+
+CREATE TABLE metodo_pago (
+  id     smallint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre text    NOT NULL UNIQUE,   <span class="c-c">-- Efectivo, Yape, Plin, Tarjeta, Transferencia</span>
+  es_efectivo boolean NOT NULL DEFAULT false,  <span class="c-c">-- sirve para el arqueo</span>
+  activo boolean NOT NULL DEFAULT true
+);
+
+<span class="c-c">-- H-11: varios pagos por comprobante (mixto efectivo + Yape)</span>
+CREATE TABLE pago (
+  id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  comprobante_id bigint        NOT NULL REFERENCES comprobante(id) ON DELETE CASCADE,
+  metodo_id      smallint      NOT NULL REFERENCES metodo_pago(id),
+  monto          numeric(10,2) NOT NULL CHECK (monto &gt; 0),
+  referencia     text,                          <span class="c-c">-- código de operación de Yape</span>
+  creado_en      timestamptz   NOT NULL DEFAULT now()
+);
+
+<span class="c-c">-- ─────────────── CONTROL ───────────────</span>
+CREATE TABLE movimiento_caja (
+  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  jornada_id bigint        NOT NULL REFERENCES jornada_caja(id),
+  tipo       text          NOT NULL CHECK (tipo IN ('INGRESO','EGRESO')),
+  concepto   text          NOT NULL,     <span class="c-c">-- "compra de carbón", "vuelto inicial"</span>
+  monto      numeric(10,2) NOT NULL CHECK (monto &gt; 0),
+  usuario_id bigint        NOT NULL REFERENCES usuario(id),
+  creado_en  timestamptz   NOT NULL DEFAULT now()
+);
+
+<span class="c-c">-- H-10: la notificación vive en la base, el socket solo la acelera</span>
+CREATE TABLE notificacion (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sede_id       bigint      NOT NULL REFERENCES sede(id),
+  destino_usuario bigint    REFERENCES usuario(id),
+  destino_rol   rol_codigo,                     <span class="c-c">-- o a un rol completo</span>
+  tipo          text        NOT NULL,           <span class="c-c">-- ITEM_LISTO, PRECIO_PENDIENTE…</span>
+  titulo        text        NOT NULL,
+  mensaje       text,
+  payload       jsonb       NOT NULL DEFAULT '{}',
+  leida_en      timestamptz,
+  creado_en     timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT chk_destino CHECK (destino_usuario IS NOT NULL OR destino_rol IS NOT NULL)
+);
+CREATE INDEX idx_notif_pendiente ON notificacion (destino_usuario, creado_en DESC)
+  WHERE leida_en IS NULL;
+
+CREATE TABLE auditoria (
+  id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  usuario_id    bigint      REFERENCES usuario(id),
+  entidad       text        NOT NULL,        <span class="c-c">-- producto, comprobante, usuario…</span>
+  entidad_id    bigint,
+  accion        text        NOT NULL,        <span class="c-c">-- CREAR, EDITAR, ANULAR, CERRAR_CAJA</span>
+  datos_antes   jsonb,
+  datos_despues jsonb,
+  ip            inet,
+  creado_en     timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_auditoria ON auditoria (entidad, entidad_id, creado_en DESC);</pre>
+  </div>
+
+  <div class="blue">
+    <div class="blue-h"><span>04 · Vistas: el estado derivado</span><b>views.sql</b></div>
+<pre><span class="c-c">-- ★ H-05: el estado de la mesa se calcula, no se escribe.</span>
+<span class="c-c">-- Es imposible que quede "ocupada" con la mesa vacía, porque nadie lo escribe.</span>
+CREATE VIEW v_mesa AS
+SELECT
+  m.id, m.sede_id, m.numero, m.nombre, m.capacidad, m.zona,
+  CASE
+    WHEN NOT m.activa                     THEN 'INACTIVA'
+    WHEN a.id IS NOT NULL                 THEN 'OCUPADA'
+    WHEN r.id IS NOT NULL                 THEN 'RESERVADA'
+    ELSE 'DISPONIBLE'
+  END AS estado,
+  a.id           AS atencion_id,
+  a.abierta_en,
+  u.nombres      AS mozo,
+  <span class="c-c">-- total vivo de la mesa, ignorando lo anulado</span>
+  COALESCE(t.total, 0) AS total_actual,
+  COALESCE(t.sin_precio, 0) AS items_sin_precio
+FROM mesa m
+LEFT JOIN atencion a
+  ON a.mesa_id = m.id AND a.estado IN ('ABIERTA','POR_COBRAR')
+LEFT JOIN usuario u ON u.id = a.mozo_id
+LEFT JOIN reserva r
+  ON r.mesa_id = m.id AND r.estado = 'VIGENTE'
+ AND now() BETWEEN r.para_cuando - interval '45 min'
+               AND r.para_cuando + (r.tolerancia_min * interval '1 min')
+LEFT JOIN LATERAL (
+  SELECT SUM(ci.cantidad * COALESCE(ci.precio_unitario,0)) AS total,
+         COUNT(*) FILTER (WHERE NOT ci.precio_definido)    AS sin_precio
+  FROM comanda c
+  JOIN comanda_item ci ON ci.comanda_id = c.id
+  WHERE c.atencion_id = a.id AND ci.estado &lt;&gt; 'ANULADO'
+) t ON true;
+
+<span class="c-c">-- Cola de cocina: lo que ve la pantalla del parrillero</span>
+CREATE VIEW v_cola_cocina AS
+SELECT
+  ci.id, ci.estado, ci.estacion, ci.cantidad, ci.observacion,
+  ci.nombre_snapshot AS producto,
+  c.numero  AS ronda,
+  a.id      AS atencion_id,
+  a.tipo,
+  COALESCE('Mesa ' || m.numero::text, a.nombre_referencia) AS destino,
+  u.nombres AS mozo,
+  ci.creado_en,
+  <span class="c-c">-- minutos esperando: alimenta el cronómetro de la tarjeta (Mejora 03)</span>
+  EXTRACT(EPOCH FROM (now() - ci.creado_en))/60 AS minutos_espera
+FROM comanda_item ci
+JOIN comanda  c ON c.id = ci.comanda_id
+JOIN atencion a ON a.id = c.atencion_id
+LEFT JOIN mesa m ON m.id = a.mesa_id
+LEFT JOIN usuario u ON u.id = a.mozo_id
+WHERE ci.estado IN ('PENDIENTE','EN_PREPARACION')
+  AND ci.estacion &lt;&gt; 'BARRA'
+ORDER BY ci.creado_en;
+
+<span class="c-c">-- Vista de producción agrupada del brief §29 — un GROUP BY, nada más.</span>
+<span class="c-c">-- La trazabilidad no se pierde: cada grupo lleva sus mesas dentro.</span>
+CREATE VIEW v_produccion AS
+SELECT
+  producto,
+  estacion,
+  SUM(cantidad) AS unidades_pendientes,
+  jsonb_agg(jsonb_build_object('destino', destino, 'cant', cantidad, 'item', id)
+            ORDER BY creado_en) AS desglose,
+  MIN(creado_en) AS espera_desde
+FROM v_cola_cocina
+GROUP BY producto, estacion
+ORDER BY espera_desde;</pre>
+  </div>
+
+  <h3>Reglas transversales del esquema</h3>
+  <ul>
+    <li><strong>Nada se borra.</strong> No hay un solo <code>DELETE</code> en la lógica del negocio: solo <code>activo = false</code> y estados <code>ANULADO</code>. Los <code>ON DELETE CASCADE</code> existen únicamente para limpiar datos de prueba.</li>
+    <li><strong>Todo lleva <code>sede_id</code>.</strong> Aunque hoy haya una sola sede.</li>
+    <li><strong>El dinero se calcula en la base de datos.</strong> Los totales se recalculan con <code>SUM</code> desde el detalle, no se acumulan en un contador que puede desincronizarse.</li>
+    <li><strong>Las restricciones viven en PostgreSQL.</strong> Zod valida en el formulario para dar buenos mensajes; los <code>CHECK</code> impiden el dato inválido aunque alguien llame a la API directamente.</li>
+    <li><strong>Migraciones versionadas</strong> con <code>prisma migrate</code>. Nunca se toca la base de producción a mano.</li>
+  </ul>
+</section>
+<section id="s9" data-title="Flujos de estado">
+  <div class="sec-h"><span class="sec-n">09</span><h2>Flujo de estados</h2></div>
+  <p class="sec-sub">Tres máquinas de estado independientes que no deben confundirse nunca: la del ítem (lo que cocina), la de la atención (lo que cobra) y la de la mesa (que ya no es una máquina, sino un cálculo).</p>
+
+  <h3>Máquina 1 — El ítem de comanda</h3>
+  <div class="blue">
+    <div class="blue-h"><span>comanda_item.estado</span><b>quien puede mover cada flecha</b></div>
+    <pre class="mermaid">%%{init: {'theme':'base','themeVariables':{'primaryColor':'#241E19','primaryTextColor':'#EDE6DC','primaryBorderColor':'#4A3E35','lineColor':'#8A7E72','secondaryColor':'#1B1613','tertiaryColor':'#100D0B','fontFamily':'IBM Plex Mono, monospace','fontSize':'12px'}}}%%
+stateDiagram-v2
+  direction LR
+  [*] --> PENDIENTE : mozo envía · estación PARRILLA o COCINA
+  [*] --> LISTO : mozo envía · estación BARRA
+  PENDIENTE --> EN_PREPARACION : chef toca INICIAR
+  EN_PREPARACION --> LISTO : chef toca LISTO
+  LISTO --> ENTREGADO : mozo confirma en la mesa
+  PENDIENTE --> ANULADO : mozo o caja · con motivo
+  EN_PREPARACION --> ANULADO : solo caja o admin
+  LISTO --> ANULADO : solo caja o admin
+  ENTREGADO --> [*]
+  ANULADO --> [*]</pre>
+  </div>
+  <p>Un ítem <strong>nunca retrocede</strong>. Si el chef marcó LISTO por error, no se «devuelve» a preparación: se registra un evento de corrección en <code>item_evento</code> y el ítem sigue su curso. Así el historial cuenta lo que pasó de verdad, incluidos los errores.</p>
+
+  <h3>Máquina 2 — La atención</h3>
+  <div class="blue">
+    <div class="blue-h"><span>atencion.estado</span><b>la cuenta de la mesa</b></div>
+    <pre class="mermaid">%%{init: {'theme':'base','themeVariables':{'primaryColor':'#241E19','primaryTextColor':'#EDE6DC','primaryBorderColor':'#4A3E35','lineColor':'#8A7E72','secondaryColor':'#1B1613','tertiaryColor':'#100D0B','fontFamily':'IBM Plex Mono, monospace','fontSize':'12px'}}}%%
+stateDiagram-v2
+  direction LR
+  [*] --> ABIERTA : mozo toca una mesa disponible
+  ABIERTA --> ABIERTA : agrega otra comanda (2ª, 3ª ronda)
+  ABIERTA --> POR_COBRAR : el cliente pide la cuenta
+  POR_COBRAR --> ABIERTA : el cliente pide algo más
+  POR_COBRAR --> CERRADA : caja emite comprobante y registra pago
+  ABIERTA --> ANULADA : caja o admin · con motivo
+  CERRADA --> [*]
+  ANULADA --> [*]</pre>
+  </div>
+
+  <div class="grid g2">
+    <div class="card">
+      <span class="lbl">Guarda 01</span>
+      <h4>No se cierra con ítems sin precio</h4>
+      <p>Si existe algún <code>comanda_item</code> con <code>precio_definido = false</code>, el paso a <code>CERRADA</code> se rechaza y la interfaz señala exactamente qué ítem falta valorizar.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Guarda 02</span>
+      <h4>No se cierra con ítems sin entregar</h4>
+      <p>Si hay ítems en <code>PENDIENTE</code>, <code>EN_PREPARACION</code> o <code>LISTO</code>, caja recibe una advertencia y debe anularlos explícitamente o esperar. Nunca se cobra a ciegas.</p>
+    </div>
+  </div>
+
+  <h3>Máquina 3 — La mesa (ya no es una máquina)</h3>
+  <div class="blue">
+    <div class="blue-h"><span>v_mesa.estado</span><b>valor calculado, no almacenado</b></div>
+<pre>INACTIVA     ←  la mesa está dada de baja           (mesa.activa = false)
+OCUPADA      ←  existe una atención ABIERTA o POR_COBRAR
+RESERVADA    ←  existe una reserva VIGENTE en su ventana horaria
+DISPONIBLE   ←  ninguna de las anteriores
+
+<span class="c-c">Nadie escribe este campo. Por eso no puede quedar desincronizado.</span>
+<span class="c-c">Cerrar la cuenta libera la mesa como efecto automático, no como paso manual.</span></pre>
+  </div>
+
+  <h3>Recorrido completo de una noche</h3>
+  <div class="tw">
+  <table>
+    <thead><tr><th class="num">#</th><th>Quién</th><th>Acción</th><th>Efecto en la base</th><th>Evento emitido</th></tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td>Caja</td><td>Abre la jornada con S/ 200 de vuelto</td><td><code>jornada_caja</code> ABIERTA</td><td><code>jornada:abierta</code></td></tr>
+      <tr><td class="num">2</td><td>Mozo</td><td>Toca Mesa 04 (disponible)</td><td><code>atencion</code> ABIERTA</td><td><code>mesa:cambio</code></td></tr>
+      <tr><td class="num">3</td><td>Mozo</td><td>2 anticuchos + 1 pancita + 1 gaseosa, nota «sin mucha sal»</td><td><code>comanda</code> nº1 + 4 ítems; la gaseosa nace LISTO</td><td><code>comanda:nueva</code></td></tr>
+      <tr><td class="num">4</td><td>Chef</td><td>Inicia los anticuchos</td><td>ítems → EN_PREPARACION + <code>item_evento</code></td><td><code>item:estado</code></td></tr>
+      <tr><td class="num">5</td><td>Chef</td><td>Marca los anticuchos listos</td><td>ítems → LISTO, <code>listo_en = now()</code></td><td><code>item:listo</code> + <code>notificacion</code></td></tr>
+      <tr><td class="num">6</td><td>Mozo</td><td>Recibe el aviso y entrega</td><td>ítems → ENTREGADO</td><td><code>item:estado</code></td></tr>
+      <tr><td class="num">7</td><td>Mozo</td><td>El cliente pide «rachi con mollejitas»</td><td><code>comanda</code> nº2, ítem fuera de carta, <code>precio_definido = false</code></td><td><code>comanda:nueva</code> + <code>precio:pendiente</code></td></tr>
+      <tr><td class="num">8</td><td>Chef</td><td>Empieza a prepararlo <em>sin esperar el precio</em></td><td>ítem → EN_PREPARACION</td><td><code>item:estado</code></td></tr>
+      <tr><td class="num">9</td><td>Caja</td><td>Asigna S/ 24 al ítem</td><td><code>precio_unitario = 24</code>, <code>precio_definido = true</code></td><td><code>precio:asignado</code></td></tr>
+      <tr><td class="num">10</td><td>Mozo</td><td>Pide la cuenta</td><td>atención → POR_COBRAR</td><td><code>atencion:cambio</code></td></tr>
+      <tr><td class="num">11</td><td>Caja</td><td>Busca «Car», elige a Carlos Mendoza, emite boleta</td><td><code>correlativo</code> FOR UPDATE → B001-000148, comprobante + detalle</td><td><code>comprobante:emitido</code></td></tr>
+      <tr><td class="num">12</td><td>Caja</td><td>Registra S/ 60 efectivo + S/ 46 Yape</td><td>2 filas en <code>pago</code>; atención → CERRADA</td><td><code>mesa:cambio</code></td></tr>
+      <tr><td class="num">13</td><td>—</td><td>La Mesa 04 aparece disponible sola</td><td>ninguna escritura: <code>v_mesa</code> lo calcula</td><td>—</td></tr>
+      <tr><td class="num">14</td><td>Caja</td><td>Cierra la jornada declarando el efectivo</td><td>arqueo ciego, <code>diferencia</code> calculada</td><td><code>jornada:cerrada</code></td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="s10" data-title="Tiempo real">
+  <div class="sec-h"><span class="sec-n">10</span><h2>Sistema de tiempo real</h2></div>
+  <p class="sec-sub">Socket.IO con salas por sede y por rol. Regla de oro: <strong>el socket transporta avisos, no verdad</strong>. La verdad siempre está en PostgreSQL, y el cliente puede reconstruirla en cualquier momento pidiéndola por HTTP.</p>
+
+  <h3>Organización de salas</h3>
+  <div class="blue">
+    <div class="blue-h"><span>Salas</span><b>server/realtime/rooms.ts</b></div>
+<pre>sede:1:cocina      <span class="c-c">→ todas las pantallas de cocina de la sede 1</span>
+sede:1:mozos       <span class="c-c">→ todas las tablets de mozo de la sede 1</span>
+sede:1:caja        <span class="c-c">→ caja y administración de la sede 1</span>
+sede:1:todos       <span class="c-c">→ difusión general (producto agotado, etc.)</span>
+usuario:12         <span class="c-c">→ notificación dirigida a una persona concreta</span>
+
+<span class="c-c">Al conectar, el socket lee la MISMA cookie de sesión que las páginas.</span>
+<span class="c-c">Un socket sin sesión válida se desconecta antes de unirse a ninguna sala,</span>
+<span class="c-c">y nadie puede unirse a la sala de una sede que no es la suya.</span></pre>
+  </div>
+
+  <h3>Catálogo de eventos</h3>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Evento</th><th>Lo emite</th><th>Va a</th><th>Carga útil</th></tr></thead>
+    <tbody>
+      <tr><td><code>comanda:nueva</code></td><td>Servicio de comandas</td><td>cocina · caja</td><td>id de comanda, destino, ítems, mozo</td></tr>
+      <tr><td><code>item:estado</code></td><td>Servicio de producción</td><td>cocina · mozos · caja</td><td>id de ítem, estado anterior y nuevo</td></tr>
+      <tr><td><code>item:listo</code></td><td>Servicio de producción</td><td>mozo asignado + sala de mozos</td><td>id de ítem, destino, producto</td></tr>
+      <tr><td><code>precio:pendiente</code></td><td>Servicio de comandas</td><td>caja</td><td>id de ítem, descripción, destino</td></tr>
+      <tr><td><code>precio:asignado</code></td><td>Servicio de caja</td><td>mozos · cocina</td><td>id de ítem, precio</td></tr>
+      <tr><td><code>mesa:cambio</code></td><td>Servicio de atenciones</td><td>mozos · caja</td><td>id de mesa, estado calculado</td></tr>
+      <tr><td><code>producto:cambio</code></td><td>Servicio de catálogo</td><td>sede:todos</td><td>id, estado, precio</td></tr>
+      <tr><td><code>comprobante:emitido</code></td><td>Servicio de comprobantes</td><td>caja</td><td>id, serie, número, total</td></tr>
+      <tr><td><code>notificacion:nueva</code></td><td>Servicio de notificaciones</td><td>usuario o rol</td><td>id, tipo, título, mensaje</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>Secuencia: del palo a la mesa</h3>
+  <div class="blue">
+    <div class="blue-h"><span>Diagrama de secuencia</span><b>escritura → confirmación → emisión</b></div>
+    <pre class="mermaid">%%{init: {'theme':'base','themeVariables':{'primaryColor':'#241E19','primaryTextColor':'#EDE6DC','primaryBorderColor':'#4A3E35','lineColor':'#8A7E72','secondaryColor':'#1B1613','tertiaryColor':'#100D0B','actorBkg':'#2E251F','actorTextColor':'#EDE6DC','signalColor':'#9C9086','signalTextColor':'#C9BEB2','noteBkgColor':'#3A2C22','noteTextColor':'#F0D9C0','fontFamily':'IBM Plex Mono, monospace','fontSize':'12px'}}}%%
+sequenceDiagram
+  participant M as Tablet mozo
+  participant S as Servicio
+  participant DB as PostgreSQL
+  participant IO as Socket.IO
+  participant C as Pantalla cocina
+
+  M->>S: enviarComanda(mesa 4, 2 anticuchos)
+  S->>DB: BEGIN
+  S->>DB: INSERT comanda + items
+  S->>DB: COMMIT
+  Note over S,DB: el evento se emite SOLO después del COMMIT
+  S-->>IO: emit comanda:nueva
+  IO-->>C: sala sede:1:cocina
+  C->>C: la tarjeta aparece sin recargar
+  S-->>M: 201 Created
+
+  C->>S: marcarListo(item 88)
+  S->>DB: UPDATE estado + item_evento + notificacion
+  S-->>IO: emit item:listo
+  IO-->>M: sala usuario:7 y sede:1:mozos
+  M->>M: campana + tarjeta "Mesa 4 lista"</pre>
+  </div>
+
+  <h3>Qué pasa cuando algo falla</h3>
+  <div class="grid g2">
+    <div class="card">
+      <span class="lbl">Falla 01</span>
+      <h4>La tablet pierde el WiFi</h4>
+      <p>Socket.IO reintenta con espera creciente. Al reconectar, el cliente <strong>no aplica eventos atrasados</strong>: pide de nuevo el estado completo por HTTP y lo reemplaza. Reconciliación por reemplazo, no por parche.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Falla 02</span>
+      <h4>La pantalla estaba bloqueada</h4>
+      <p>El evento se perdió, pero la fila en <code>notificacion</code> no. Al despertar, el badge muestra lo no leído. Por eso las notificaciones se guardan (H-10).</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Falla 03</span>
+      <h4>Dos mozos tocan la misma mesa a la vez</h4>
+      <p>El índice único parcial de PostgreSQL rechaza la segunda atención. El segundo mozo recibe un mensaje claro y entra a la atención ya existente. La corrección ocurre en la base, no en la interfaz.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Falla 04</span>
+      <h4>Se cae el servidor de eventos</h4>
+      <p>La aplicación sigue funcionando: las páginas hacen sondeo cada 15 segundos como respaldo. Se pierde la instantaneidad, no el servicio. Ningún pedido se pierde jamás por un fallo del socket.</p>
+    </div>
+  </div>
+</section>
+
+<section id="s11" data-title="Organización del código">
+  <div class="sec-h"><span class="sec-n">11</span><h2>Organización de componentes y carpetas</h2></div>
+  <p class="sec-sub">Un archivo, una responsabilidad. Si no sabes dónde poner algo, es señal de que hace dos cosas.</p>
+
+  <div class="blue">
+    <div class="blue-h"><span>Estructura del repositorio</span><b>cecis/</b></div>
+<pre>cecis/
+├─ prisma/
+│  ├─ schema.prisma            <span class="c-c">modelo — fuente de verdad del esquema</span>
+│  ├─ migrations/              <span class="c-c">historial versionado, jamás editar a mano</span>
+│  └─ seed.ts                  <span class="c-c">la carta real: 14 productos, 4 categorías</span>
+│
+├─ src/
+│  ├─ app/
+│  │  ├─ (publico)/
+│  │  │  ├─ layout.tsx         <span class="c-c">fuentes display + GSAP + Lenis</span>
+│  │  │  ├─ page.tsx           <span class="c-c">landing</span>
+│  │  │  ├─ carta/page.tsx
+│  │  │  └─ nosotros/page.tsx
+│  │  ├─ (intranet)/
+│  │  │  ├─ layout.tsx         <span class="c-c">sin animaciones, sin fuentes pesadas</span>
+│  │  │  ├─ login/page.tsx
+│  │  │  ├─ admin/
+│  │  │  │  ├─ page.tsx                  <span class="c-c">dashboard</span>
+│  │  │  │  ├─ productos/
+│  │  │  │  ├─ mesas/
+│  │  │  │  ├─ clientes/
+│  │  │  │  ├─ comprobantes/
+│  │  │  │  ├─ caja/
+│  │  │  │  ├─ reportes/
+│  │  │  │  └─ trabajadores/
+│  │  │  ├─ salon/             <span class="c-c">mozo: mapa de mesas y pedido</span>
+│  │  │  └─ cocina/            <span class="c-c">chef: cola y vista de producción</span>
+│  │  └─ api/
+│  │     ├─ socket/route.ts
+│  │     └─ comprobante/[id]/pdf/route.ts
+│  │
+│  ├─ server/                  <span class="c-c">★ NUNCA se importa desde el cliente</span>
+│  │  ├─ services/
+│  │  │  ├─ atencion.service.ts       <span class="c-c">abrir, cerrar, anular</span>
+│  │  │  ├─ comanda.service.ts        <span class="c-c">enviar, agregar, fuera de carta</span>
+│  │  │  ├─ produccion.service.ts     <span class="c-c">transiciones de estado del ítem</span>
+│  │  │  ├─ comprobante.service.ts    <span class="c-c">correlativo, IGV, totales</span>
+│  │  │  ├─ caja.service.ts           <span class="c-c">jornada y arqueo</span>
+│  │  │  ├─ catalogo.service.ts
+│  │  │  ├─ cliente.service.ts        <span class="c-c">búsqueda por trigramas</span>
+│  │  │  └─ reporte.service.ts        <span class="c-c">SQL puro</span>
+│  │  ├─ repos/
+│  │  ├─ realtime/
+│  │  │  ├─ io.ts · rooms.ts · emit.ts
+│  │  ├─ auth/
+│  │  │  ├─ session.ts · permisos.ts · argon.ts
+│  │  └─ db.ts
+│  │
+│  ├─ components/
+│  │  ├─ ui/                   <span class="c-c">shadcn: button, dialog, table…</span>
+│  │  ├─ landing/              <span class="c-c">Hero, CartaEditorial, SeccionCallao, Cursor</span>
+│  │  ├─ salon/                <span class="c-c">MesaCard, SelectorProductos, TicketMesa</span>
+│  │  ├─ cocina/               <span class="c-c">ComandaCard, Cronometro, VistaProduccion</span>
+│  │  └─ admin/                <span class="c-c">DataTable, KpiTile, RankingChart</span>
+│  │
+│  ├─ lib/
+│  │  ├─ dinero.ts             <span class="c-c">★ único lugar donde se calcula IGV y totales</span>
+│  │  ├─ fechas.ts             <span class="c-c">America/Lima, jornadas</span>
+│  │  ├─ zod/                  <span class="c-c">esquemas compartidos formulario ↔ servidor</span>
+│  │  └─ socket-client.ts
+│  └─ styles/tokens.css        <span class="c-c">color, tipografía y espacio como variables</span>
+│
+├─ public/
+│  ├─ video/hero.webm · hero.mp4 · hero-poster.jpg
+│  └─ marca/logo-cecis.svg
+├─ docker-compose.yml
+└─ tests/</pre>
+  </div>
+
+  <h3>Cinco reglas de código</h3>
+  <ol>
+    <li><strong>Nada de <code>server/</code> se importa desde un componente de cliente.</strong> Si hace falta, se expone como Server Action.</li>
+    <li><strong>Todos los cálculos de dinero viven en <code>lib/dinero.ts</code>.</strong> Un solo archivo, cubierto por pruebas. Nunca se calcula un total dentro de un componente.</li>
+    <li><strong>Toda operación que toca varias tablas va en una transacción</strong> dentro de un servicio. Ninguna página escribe directo con Prisma.</li>
+    <li><strong>Los componentes de la landing no se reutilizan en la intranet, ni al revés.</strong> Comparten tokens de estilo, no código: sus prioridades son opuestas.</li>
+    <li><strong>Nombres en español</strong> para el dominio (<code>comanda</code>, <code>atencion</code>, <code>mozo</code>). El equipo del restaurante habla así, y el código debería usar sus palabras.</li>
+  </ol>
+</section>
+<section id="s12" data-title="Wireframes">
+  <div class="sec-h"><span class="sec-n">12</span><h2>Wireframes</h2></div>
+  <p class="sec-sub">Estructura y jerarquía, no estética. Cada pantalla indica el dispositivo para el que está pensada, porque —como pediste— no se trata de encoger una interfaz de escritorio.</p>
+
+  <h3>12.1 · Landing pública</h3>
+  <div class="wf">
+    <div class="wf-h"><span>Landing · <b>Desktop 1440</b></span><span>ruta <b>/</b></span></div>
+    <div class="wf-b">
+      <div class="bx ghost">Barra flotante · logo Cecis · Carta · Nosotros · Ubicación · botón WhatsApp</div>
+      <div class="bx img" style="min-height:150px">VIDEO EN LOOP · logo animado sobre brasas — versión limpia, sin audio, 1920×1080</div>
+      <div class="row r2">
+        <div class="bx tall"><b>ANTICUCHERÍA CECIS</b>Desde 1949 · Av. Sáenz Peña 1480, Callao<br><br>Titular en tipografía de cartel. Encima del video, con degradado de humo para asegurar la lectura.</div>
+        <div class="bx tall acc"><b>«Setenta y cinco años sobre el mismo carbón»</b>[ VER NUESTRA CARTA ] &nbsp; [ CÓMO LLEGAR ]<br><br>Indicador de scroll animado abajo.</div>
+      </div>
+      <div class="bx ghost">↓ Al hacer scroll el video se encoge hacia una esquina y revela la sección siguiente</div>
+      <div class="row rs">
+        <div class="bx img">FOTO<br>ambiente / parrilla</div>
+        <div class="bx tall"><b>Del Callao para tu mesa</b>Historia en tres párrafos: la carretilla, la esquina de Sáenz Peña con Guardia Chalaca, las tres generaciones. Aparece por líneas, no de golpe.</div>
+      </div>
+      <div class="bx ghost">Franja de cifras: <b>1949</b> el primer palo · <b>3</b> generaciones · <b>1</b> puerto</div>
+      <div class="row r2">
+        <div class="bx img" style="min-height:110px">FOTO GRANDE · anticuchos en la parrilla</div>
+        <div class="bx tall"><b>El fuego hace lo suyo</b>Bloque editorial alternado: foto izquierda / texto derecha, luego al revés. Paralaje muy leve, 8 % como máximo.</div>
+      </div>
+      <div class="bx"><b>LA CARTA</b>Encabezado de sección + filtros por categoría (Parrilla · Combinados · Fuentes · Bebidas). Los datos vienen de PostgreSQL.</div>
+      <div class="row r3">
+        <div class="bx img">Pancita<br>S/ 16</div>
+        <div class="bx img">Choncholí<br>S/ 16</div>
+        <div class="bx img">Anticucho<br>S/ 18</div>
+      </div>
+      <div class="row r3">
+        <div class="bx img">Rachi<br>S/ 22</div>
+        <div class="bx img">Combinado 1<br>S/ 26</div>
+        <div class="bx img">Fuente Familiar<br>S/ 86</div>
+      </div>
+      <div class="bx acc" style="min-height:96px"><b>SABOR DEL RICO CALLAO</b>Sección de ruptura: fondo oscuro con textura de muro, letras de cartel chalaco en verde, cian y magenta. Es el único lugar donde entra el color vivo. Collage de fotos del puerto y del barrio.</div>
+      <div class="row r4">
+        <div class="bx"><b>Dirección</b>Av. Sáenz Peña 1480<br>Callao</div>
+        <div class="bx"><b>Horario</b>Mar a Dom<br>18:00 – 01:00</div>
+        <div class="bx"><b>Pedidos</b>WhatsApp<br>(botón)</div>
+        <div class="bx"><b>Redes</b>Instagram<br>Facebook · TikTok</div>
+      </div>
+      <div class="bx ghost">Mapa embebido · Anticuchería Cecis © 2026 · Callao, Perú</div>
+    </div>
+  </div>
+
+  <div class="wf">
+    <div class="wf-h"><span>Landing · <b>Mobile 390</b></span><span>una columna, video reemplazado por póster</span></div>
+    <div class="wf-b" style="max-width:290px">
+      <div class="bx ghost">☰ &nbsp; logo &nbsp; WhatsApp</div>
+      <div class="bx img" style="min-height:120px">PÓSTER estático<br>(el video no se descarga en 4G)</div>
+      <div class="bx"><b>ANTICUCHERÍA CECIS</b>Desde 1949 · Callao</div>
+      <div class="bx acc">[ VER LA CARTA ]</div>
+      <div class="bx img">FOTO ambiente</div>
+      <div class="bx"><b>Del Callao para tu mesa</b>Texto compacto, dos párrafos.</div>
+      <div class="bx img">Anticucho · S/ 18</div>
+      <div class="bx img">Pancita · S/ 16</div>
+      <div class="bx ghost">Tarjetas verticales apiladas, una por plato</div>
+      <div class="bx solid">Botón fijo abajo: PEDIR POR WHATSAPP</div>
+    </div>
+  </div>
+
+  <h3>12.2 · Login</h3>
+  <div class="wf">
+    <div class="wf-h"><span>Login · <b>Todos los dispositivos</b></span><span>ruta <b>/login</b></span></div>
+    <div class="wf-b" style="max-width:400px">
+      <div class="bx img" style="min-height:56px">Logo Cecis sobre fondo carbón</div>
+      <div class="bx"><b>Acceso al sistema</b>Solo personal autorizado</div>
+      <div class="bx">Usuario<br><span style="color:var(--ink-3)">campo de texto grande, teclado abierto al entrar</span></div>
+      <div class="bx">Contraseña<br><span style="color:var(--ink-3)">campo con ojo para mostrar · botones de 48 px para dedos</span></div>
+      <div class="bx solid">INGRESAR</div>
+      <div class="bx ghost">Error genérico: «Usuario o contraseña incorrectos». Nunca revela cuál de los dos falló.</div>
+      <div class="bx ghost">Tras entrar: MOZO → /salon · COCINA → /cocina · ADMIN y CAJA → /admin</div>
+    </div>
+  </div>
+
+  <h3>12.3 · Dashboard del administrador</h3>
+  <div class="wf">
+    <div class="wf-h"><span>Dashboard · <b>Desktop</b></span><span>ruta <b>/admin</b> · rol ADMIN, CAJA</span></div>
+    <div class="wf-b">
+      <div class="row rs">
+        <div class="bx tall"><b>NAVEGACIÓN</b>Dashboard<br>Mesas<br>Comandas<br>Productos<br>Clientes<br>Comprobantes<br>Caja<br>Reportes<br>Trabajadores<br>Configuración</div>
+        <div class="wf-b" style="padding:0; gap:9px">
+          <div class="bx"><b>Jornada abierta desde 18:04 · Sede Callao · Cecilia (ADMIN)</b>Aquí «hoy» significa esta jornada, no la fecha del calendario.</div>
+          <div class="row r4">
+            <div class="bx acc"><b>S/ 2,340</b>Vendido</div>
+            <div class="bx"><b>47</b>Pedidos</div>
+            <div class="bx"><b>S/ 49.80</b>Ticket promedio</div>
+            <div class="bx"><b>128</b>Productos</div>
+          </div>
+          <div class="row r4">
+            <div class="bx"><span class="pill p-busy">12</span>Mesas ocupadas</div>
+            <div class="bx"><span class="pill p-ok">6</span>Disponibles</div>
+            <div class="bx"><span class="pill p-res">2</span>Reservadas</div>
+            <div class="bx"><span class="pill p-busy">9</span>En preparación</div>
+          </div>
+          <div class="row r2">
+            <div class="bx tall"><b>Más vendidos · esta jornada</b>1. Anticucho ▇▇▇▇▇▇▇▇ 62<br>2. Pancita ▇▇▇▇▇ 38<br>3. Rachi ▇▇▇▇ 29<br>4. Mollejitas ▇▇▇ 21<br>5. Choncholí ▇▇ 18<br><br>Selector: jornada · semana · mes · rango</div>
+            <div class="bx tall"><b>Atención por mozo</b>Carlos · 18 pedidos · S/ 890<br>Ana · 15 pedidos · S/ 742<br>Luis · 14 pedidos · S/ 708<br><br>Tabla ordenable. Es información de operación, no de control laboral.</div>
+          </div>
+          <div class="bx acc"><b>⚠ 2 ítems fuera de carta esperando precio</b>Mesa 07 «rachi con mollejitas» · Mesa 12 «pechuga con pancita» → [ ASIGNAR PRECIO ]</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h3>12.4 · Gestión de mesas (administrador)</h3>
+  <div class="wf">
+    <div class="wf-h"><span>Mesas · <b>Desktop</b></span><span>ruta <b>/admin/mesas</b></span></div>
+    <div class="wf-b">
+      <div class="bx"><b>Mesas · Sede Callao</b>[ + NUEVA MESA ] &nbsp; Filtro: todas · activas · inactivas &nbsp; Vista: cuadrícula | lista</div>
+      <div class="row r4">
+        <div class="bx"><b>Mesa 01</b><span class="pill p-ok">Disponible</span>4 personas · Salón<br>[ Editar ] [ Desactivar ]</div>
+        <div class="bx"><b>Mesa 02</b><span class="pill p-busy">Ocupada</span>Carlos · 42 min · S/ 128<br>[ Ver cuenta ]</div>
+        <div class="bx"><b>Mesa 03</b><span class="pill p-res">Reservada</span>Sr. Ramos · 21:00 · 6 pers.<br>[ Ver reserva ]</div>
+        <div class="bx ghost"><b>Mesa 04</b><span class="pill p-off">Inactiva</span>En reparación<br>[ Reactivar ]</div>
+      </div>
+      <div class="bx ghost">El estado no es editable: se calcula desde las atenciones y reservas. Lo que el admin sí edita es número, capacidad, zona y activa/inactiva.</div>
+    </div>
+  </div>
+
+  <h3>12.5 · Salón del mozo</h3>
+  <div class="wf">
+    <div class="wf-h"><span>Mapa de mesas · <b>Tablet 10" horizontal</b></span><span>ruta <b>/salon</b> · rol MOZO</span></div>
+    <div class="wf-b">
+      <div class="bx"><b>Salón · Carlos</b>🔔 2 &nbsp;·&nbsp; [ Mis pedidos ] &nbsp;·&nbsp; [ PARA LLEVAR ] &nbsp;·&nbsp; Salir</div>
+      <div class="bx acc"><b>LISTOS PARA RECOGER · 2</b>Mesa 04 → 2 anticuchos (3 min) &nbsp;|&nbsp; Mesa 09 → 1 rachi (1 min) &nbsp; [ ENTREGADO ]</div>
+      <div class="row r4">
+        <div class="bx tall"><b>MESA 01</b><span class="pill p-ok">Libre</span><br>Toca para abrir</div>
+        <div class="bx tall acc"><b>MESA 02</b><span class="pill p-busy">Ocupada</span>42 min · S/ 128<br>3 en cocina</div>
+        <div class="bx tall"><b>MESA 03</b><span class="pill p-res">Reservada</span>21:00 · Ramos</div>
+        <div class="bx tall"><b>MESA 04</b><span class="pill p-busy">Ocupada</span>🔔 2 listos<br>S/ 64</div>
+      </div>
+      <div class="row r4">
+        <div class="bx tall"><b>MESA 05</b><span class="pill p-ok">Libre</span></div>
+        <div class="bx tall"><b>MESA 06</b><span class="pill p-ok">Libre</span></div>
+        <div class="bx tall acc"><b>MESA 07</b><span class="pill p-busy">Ocupada</span>⚠ 1 sin precio</div>
+        <div class="bx tall"><b>MESA 08</b><span class="pill p-ok">Libre</span></div>
+      </div>
+      <div class="bx ghost">Tarjetas de 160 px mínimo. Número de mesa gigante. Estado por color <em>y</em> por texto — nunca solo por color, para quien no distingue tonos.</div>
+    </div>
+  </div>
+
+  <h3>12.6 · Selección de productos</h3>
+  <div class="wf">
+    <div class="wf-h"><span>Tomar pedido · <b>Tablet 10" horizontal</b></span><span>ruta <b>/salon/mesa/4</b></span></div>
+    <div class="wf-b">
+      <div class="bx"><b>← MESA 04 · Ronda 2</b>Abierta 18:42 · Carlos</div>
+      <div class="row rs2">
+        <div class="wf-b" style="padding:0; gap:9px">
+          <div class="bx ghost">PARRILLA · COMBINADOS · FUENTES · BEBIDAS &nbsp;&nbsp; [ 🔍 buscar ]</div>
+          <div class="row r3">
+            <div class="bx img" style="min-height:92px">FOTO<br><b>Anticucho</b>S/ 18 · 2 palos<br>[ − ] 2 [ + ]</div>
+            <div class="bx img" style="min-height:92px">FOTO<br><b>Pancita</b>S/ 16 · con papas<br>[ − ] 0 [ + ]</div>
+            <div class="bx img" style="min-height:92px">FOTO<br><b>Choncholí</b>S/ 16 · con papas<br>[ − ] 0 [ + ]</div>
+          </div>
+          <div class="row r3">
+            <div class="bx img" style="min-height:92px">FOTO<br><b>Rachi</b>S/ 22<br>[ − ] 1 [ + ]</div>
+            <div class="bx img ghost" style="min-height:92px"><b>Criadilla</b><span class="pill p-off">AGOTADO</span>no se puede tocar</div>
+            <div class="bx img" style="min-height:92px">FOTO<br><b>Mollejitas</b>S/ 18<br>[ − ] 0 [ + ]</div>
+          </div>
+          <div class="bx acc"><b>+ PEDIDO FUERA DE CARTA</b>Abre un campo de texto libre. Muestra «PRECIO A CONSULTAR EN CAJA». El mozo no puede escribir un precio.</div>
+        </div>
+        <div class="bx tall"><b>COMANDA ACTUAL</b>2× Anticucho — S/ 36<br>&nbsp;&nbsp;<em>«uno sin mucha sal»</em><br>1× Rachi — S/ 22<br>1× Rachi con mollejitas — <span style="color:var(--ember)">a consultar</span><br><br>Ya servido: 4 ítems — S/ 64<br><br><b>Total mesa: S/ 122 +</b><br><br>[ 📝 nota al ítem ]<br>[ ENVIAR A COCINA ]<br>[ Repetir ronda anterior ]<br>[ Pedir la cuenta ]</div>
+      </div>
+      <div class="bx ghost">Un toque agrega. Mantener pulsado abre la nota. Al enviar, confirmación háptica y vuelta al mapa de mesas. Nunca más de 3 toques desde la mesa hasta la cocina.</div>
+    </div>
+  </div>
+
+  <h3>12.7 · Pantalla de cocina</h3>
+  <div class="wf">
+    <div class="wf-h"><span>Cola de producción · <b>Pantalla táctil 21" o TV</b></span><span>ruta <b>/cocina</b> · rol COCINA</span></div>
+    <div class="wf-b">
+      <div class="bx"><b>COCINA · PARRILLA</b>[ POR PEDIDO ] · [ POR PRODUCTO ] &nbsp;&nbsp;&nbsp; 9 pendientes · 4 en preparación</div>
+      <div class="row r3">
+        <div class="bx tall acc"><b>MESA 04 · Ronda 1</b>21:36 · hace 2 min · Carlos<br><br><b style="font-size:17px">2× ANTICUCHO</b><b style="font-size:17px">1× PANCITA</b><br>⚠ «uno sin mucha sal»<br><br>[ INICIAR ]</div>
+        <div class="bx tall"><b>MESA 09 · Ronda 1</b>21:34 · hace 4 min · Ana<br><br><b style="font-size:17px">1× RACHI</b><b style="font-size:17px">2× MOLLEJITAS</b><br><br>[ ✓ LISTO ]<br><span style="color:var(--ink-3)">en preparación 3 min</span></div>
+        <div class="bx tall"><b>LLEVAR · JOSÉ</b>21:30 · hace 8 min<br><br><b style="font-size:17px">1× FUENTE FAMILIAR 1</b><br>4 palos · pancita · choncholí · criadilla<br><br>[ INICIAR ]</div>
+      </div>
+      <div class="bx ghost">Botones de 72 px de alto como mínimo — se tocan con el dorso del dedo o con guante. Contraste alto para trabajar frente a la parrilla. Sin menús, sin submenús, sin nada que no sea la cola.</div>
+      <div class="bx"><b>Cronómetro por tarjeta</b>Verde hasta el tiempo objetivo del producto, ámbar al superarlo, rojo al doble. Un vistazo desde tres metros basta para saber qué está atrasado.</div>
+    </div>
+  </div>
+
+  <div class="wf">
+    <div class="wf-h"><span>Vista por producto · <b>misma pantalla, otra pestaña</b></span><span>agrupa sin mezclar</span></div>
+    <div class="wf-b">
+      <div class="row r3">
+        <div class="bx tall acc"><b>ANTICUCHO</b><b style="font-size:24px">6 palos</b>Mesa 01 → 1<br>Mesa 03 → 2<br>Mesa 04 → 2<br>Llevar José → 1<br><br>[ INICIAR TODOS ]</div>
+        <div class="bx tall"><b>PANCITA</b><b style="font-size:24px">3 porciones</b>Mesa 04 → 1<br>Mesa 12 → 2<br><br>[ INICIAR TODOS ]</div>
+        <div class="bx tall"><b>RACHI</b><b style="font-size:24px">2 porciones</b>Mesa 09 → 1<br>Mesa 07 → 1</div>
+      </div>
+      <div class="bx ghost">Agrupar es solo una forma de mirar la misma tabla: cada unidad conserva su mesa. «Iniciar todos» mueve los ítems de ese grupo, uno por uno, con su traza individual.</div>
+    </div>
+  </div>
+
+  <h3>12.8 · Clientes</h3>
+  <div class="wf">
+    <div class="wf-h"><span>Clientes · <b>Desktop</b></span><span>ruta <b>/admin/clientes</b></span></div>
+    <div class="wf-b">
+      <div class="bx"><b>🔍 Buscar cliente</b>Escribe nombre, DNI o RUC — desde 3 caracteres</div>
+      <div class="bx acc"><b>Car|</b>&nbsp; ← lo que se escribió</div>
+      <div class="bx"><b>Resultados en vivo</b>Carlos Mendoza Ríos — DNI 4•••••28 — 12 visitas<br>Carla Rodríguez Paz — DNI 7•••••14 — 3 visitas<br>Carmen Flores Díaz — RUC 20•••••••1 — 8 visitas<br>Ricardo Salas — DNI 0•••••55 &nbsp;<span style="color:var(--ink-3)">(coincidencia por similitud)</span></div>
+      <div class="bx ghost">La búsqueda usa trigramas: encuentra «Rodriguez» escribiendo «Rodríguez» y tolera errores de tipeo. El documento se muestra enmascarado en la lista y completo solo al seleccionar.</div>
+      <div class="bx solid">+ CREAR CLIENTE NUEVO</div>
+      <div class="row r2">
+        <div class="bx"><b>Ficha</b>Tipo de documento: DNI / RUC / CE / sin documento<br>Número · Nombre o razón social<br>Teléfono · Correo · Dirección</div>
+        <div class="bx"><b>Reglas</b>Con DNI, el nombre es obligatorio.<br>Con RUC, la razón social es obligatoria.<br>Sin documento, no se pide nada.<br>Un mismo documento no puede repetirse.</div>
+      </div>
+    </div>
+  </div>
+
+  <h3>12.9 · Emisión de comprobante</h3>
+  <div class="wf">
+    <div class="wf-h"><span>Cobrar · <b>Desktop caja</b></span><span>ruta <b>/admin/comprobantes/nuevo</b></span></div>
+    <div class="wf-b">
+      <div class="row r2">
+        <div class="wf-b" style="padding:0; gap:9px">
+          <div class="bx"><b>MESA 04 · atención #1054</b>Abierta 18:42 · cerrada 20:10 · Mozo: Carlos</div>
+          <div class="bx tall"><b>Detalle</b>2× Anticucho &nbsp;&nbsp; S/ 18.00 &nbsp;&nbsp; S/ 36.00<br>1× Pancita &nbsp;&nbsp;&nbsp;&nbsp; S/ 16.00 &nbsp;&nbsp; S/ 16.00<br>1× Rachi &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; S/ 22.00 &nbsp;&nbsp; S/ 22.00<br>1× Rachi c/ mollejitas S/ 24.00 &nbsp; S/ 24.00<br>2× Gaseosa &nbsp;&nbsp;&nbsp;&nbsp; S/ 4.00 &nbsp;&nbsp;&nbsp; S/ 8.00<br><br>Op. gravada &nbsp; S/ 89.83<br>IGV 18 % &nbsp;&nbsp;&nbsp;&nbsp; S/ 16.17<br><b style="font-size:18px">TOTAL &nbsp; S/ 106.00</b></div>
+          <div class="bx ghost">Los precios son los congelados en cada ítem. Si el anticucho subió a S/ 20 esta mañana, esta cuenta sigue mostrando S/ 18 si así se vendió.</div>
+        </div>
+        <div class="wf-b" style="padding:0; gap:9px">
+          <div class="bx"><b>Tipo de comprobante</b>( • ) Boleta &nbsp; ( ) Factura &nbsp; ( ) Nota interna</div>
+          <div class="bx"><b>Identificación · opcional</b>( • ) Sin datos — boleta genérica<br>( ) Con datos → exige nombre + DNI juntos<br><br>🔍 buscar cliente… &nbsp; [ + nuevo ]</div>
+          <div class="bx"><b>Pago</b>Efectivo &nbsp; S/ 60.00<br>Yape &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; S/ 46.00<br>[ + agregar método ]<br><br>Vuelto: S/ 0.00</div>
+          <div class="bx solid">EMITIR B001-000148</div>
+          <div class="bx ghost">Bloqueado si algún ítem sigue sin precio o sin entregar. El correlativo se reserva dentro de la transacción: nunca salen dos boletas con el mismo número.</div>
+          <div class="bx"><b>Después de emitir</b>[ VER ] &nbsp; [ PDF ] &nbsp; [ Imprimir ]<br>Aviso permanente: <em>comprobante interno, no válido ante SUNAT</em></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h3>12.10 · Reportes</h3>
+  <div class="wf">
+    <div class="wf-h"><span>Reportes · <b>Desktop</b></span><span>ruta <b>/admin/reportes</b> · solo ADMIN</span></div>
+    <div class="wf-b">
+      <div class="bx"><b>Periodo</b>[ Jornada ] [ Semana ] [ Mes ] [ Rango: __/__ a __/__ ] &nbsp;&nbsp;&nbsp; Sede: Callao ▾</div>
+      <div class="row r4">
+        <div class="bx"><b>S/ 18,420</b>Vendido</div>
+        <div class="bx"><b>371</b>Pedidos</div>
+        <div class="bx"><b>S/ 49.65</b>Ticket promedio</div>
+        <div class="bx"><b>1,104</b>Productos</div>
+      </div>
+      <div class="row r2">
+        <div class="bx tall"><b>Ventas por día</b>Barras por jornada, con la comparación de la semana anterior en tono tenue detrás. Eje etiquetado en soles.</div>
+        <div class="bx tall"><b>Por método de pago</b>Efectivo &nbsp; S/ 9,860 &nbsp; 54 %<br>Yape &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; S/ 5,240 &nbsp; 28 %<br>Tarjeta &nbsp;&nbsp; S/ 2,180 &nbsp; 12 %<br>Plin &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; S/ 1,140 &nbsp;&nbsp; 6 %</div>
+      </div>
+      <div class="bx tall"><b>Ranking de productos</b>Tabla: producto · unidades · importe · % del total · variación vs. periodo anterior. Ordenable por cualquier columna, exportable.</div>
+      <div class="row r2">
+        <div class="bx"><b>Atención por mozo</b>Pedidos · mesas · importe · tiempo medio de entrega</div>
+        <div class="bx"><b>Cierres de caja</b>Jornada · esperado · declarado · diferencia · quién cerró</div>
+      </div>
+      <div class="bx solid">[ IMPRIMIR ] &nbsp;&nbsp; [ GENERAR PDF ] &nbsp;&nbsp; [ Exportar CSV ]</div>
+    </div>
+  </div>
+
+  <h3>12.11 · Productos (administración de la carta)</h3>
+  <div class="wf">
+    <div class="wf-h"><span>Productos · <b>Desktop</b></span><span>ruta <b>/admin/productos</b></span></div>
+    <div class="wf-b">
+      <div class="bx"><b>Carta</b>[ + NUEVO PRODUCTO ] &nbsp; Categoría ▾ &nbsp; Estado ▾ &nbsp; 🔍</div>
+      <div class="bx ghost">Foto · Nombre · Categoría · Precio · Estación · Estado · Visible en carta · Acciones</div>
+      <div class="bx">🖼 &nbsp; <b>Porción de anticucho</b> &nbsp;·&nbsp; Parrilla &nbsp;·&nbsp; <b>S/ 18.00</b> &nbsp;·&nbsp; PARRILLA &nbsp;·&nbsp; <span class="pill p-ok">Activo</span> &nbsp;·&nbsp; Sí &nbsp;·&nbsp; [ Editar ]</div>
+      <div class="bx">🖼 &nbsp; <b>Criadilla</b> &nbsp;·&nbsp; Parrilla &nbsp;·&nbsp; S/ 16.00 &nbsp;·&nbsp; PARRILLA &nbsp;·&nbsp; <span class="pill p-busy">Agotado</span> &nbsp;·&nbsp; Sí &nbsp;·&nbsp; [ Reactivar ]</div>
+      <div class="bx ghost">🖼 &nbsp; <b>Fuente Familiar 2</b> &nbsp;·&nbsp; Fuentes &nbsp;·&nbsp; <span style="color:var(--ember)">sin precio</span> &nbsp;·&nbsp; PARRILLA &nbsp;·&nbsp; <span class="pill p-off">Inactivo</span> &nbsp;·&nbsp; No &nbsp;·&nbsp; [ Definir precio ]</div>
+      <div class="bx acc"><b>No se puede activar sin precio</b>La restricción está en PostgreSQL, no solo en el formulario: aunque alguien llame a la API directamente, el motor lo rechaza.</div>
+      <div class="row r2">
+        <div class="bx tall"><b>Editar producto</b>Nombre · descripción corta («Incluye papas») · descripción larga<br>Categoría · precio · estación · requiere preparación<br>Foto (arrastrar y soltar, se sube a R2)<br>Visible en la carta pública · orden</div>
+        <div class="bx tall"><b>Al guardar</b>1. Si cambió el precio → nueva fila en <code>producto_precio</code><br>2. Se emite <code>producto:cambio</code> → las tablets se actualizan solas<br>3. Se ejecuta <code>revalidateTag('carta')</code> → la landing pública se regenera<br>4. Fila en <code>auditoria</code> con el antes y el después</div>
+      </div>
+    </div>
+  </div>
+</section>
+<section id="s13" data-title="Dirección de arte">
+  <div class="sec-h"><span class="sec-n">13</span><h2>Dirección de arte de la landing</h2></div>
+  <p class="sec-sub">El concepto: <strong>carbón y neón</strong>. La base es la brasa —negro, humo, óxido, crema— y el Callao entra como el letrero de una calle de noche: pocos golpes de color saturado, en los momentos justos. No es una página peruana genérica; es una página del puerto.</p>
+
+  <h3>Paleta</h3>
+  <div class="sw">
+    <div style="background:#0D0A09; color:#F2EAE0; border-color:#0D0A09"><b>Carbón</b><span>#0D0A09</span></div>
+    <div style="background:#2A1D16; color:#EFE0D0; border-color:#2A1D16"><b>Ceniza tibia</b><span>#2A1D16</span></div>
+    <div style="background:#B33A1A; color:#FFF3EA; border-color:#B33A1A"><b>Brasa</b><span>#B33A1A</span></div>
+    <div style="background:#E8863A; color:#2A1206; border-color:#E8863A"><b>Fuego</b><span>#E8863A</span></div>
+    <div style="background:#EFE6D8; color:#241B14; border-color:#D8CDBB"><b>Papel</b><span>#EFE6D8</span></div>
+    <div style="background:#00C88A; color:#062218; border-color:#00C88A"><b>Chalaco verde</b><span>#00C88A</span></div>
+    <div style="background:#12B3E8; color:#03202B; border-color:#12B3E8"><b>Chalaco cian</b><span>#12B3E8</span></div>
+    <div style="background:#F5195E; color:#FFF0F4; border-color:#F5195E"><b>Chalaco rosa</b><span>#F5195E</span></div>
+  </div>
+  <p>Los tres colores chalacos vienen de tus propios logos de Callao. <strong>Regla estricta: no aparecen hasta la sección Callao.</strong> Todo lo anterior es carbón, brasa y papel. Cuando por fin llegan, golpean — precisamente porque no se gastaron antes.</p>
+
+  <h3>Tipografía</h3>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Rol</th><th>Fuente</th><th>Uso</th></tr></thead>
+    <tbody>
+      <tr><td>Display</td><td><strong>Alfa Slab One</strong></td><td>Serif de rasgos gruesos: es la familia tipográfica de las parrillas y las carnicerías desde hace un siglo — la misma raíz que usa la referencia de Salt Lick BBQ que enviaste. Tiene peso, tiene carbón y no se parece a un restaurante de Miraflores.</td></tr>
+      <tr><td>Acento chalaco</td><td><strong>Bungee</strong></td><td>Diseñada a partir de rótulos urbanos verticales. Aparece <em>solo</em> en la sección Callao y en la cinta bajo el hero. Es la letra del cartel de la calle, no la del menú.</td></tr>
+      <tr><td>Texto</td><td><strong>Barlow</strong></td><td>Cuerpo, descripciones y precios. Neutral a propósito y con un ligero aire de señalética, para que el display y las fotos manden.</td></tr>
+      <tr><td>Etiquetas</td><td><strong>Barlow Condensed</strong></td><td>Mayúsculas espaciadas para categorías, estados y datos. Ocupa poco y aguanta bien en la tablet del mozo.</td></tr>
+      <tr><td>Firma</td><td>La <strong>manuscrita del logo Cecis</strong>, como SVG</td><td>Solo para «Anticuchería» sobre el logo. Nunca como texto corrido: es un gesto de marca.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>El cursor de fuego</h3>
+  <p>Lo pediste explícitamente y es el detalle que más va a diferenciar la página. La ejecución correcta:</p>
+  <div class="blue">
+    <div class="blue-h"><span>Cursor de brasa</span><b>components/landing/Cursor.tsx</b></div>
+<pre><span class="c-c">CÓMO</span>
+Un &lt;canvas&gt; fijo a pantalla completa, pointer-events:none, sobre todo lo demás.
+Sistema de partículas: cada movimiento del puntero emite 2-3 brasas con
+velocidad hacia arriba, gravedad negativa leve y deriva lateral aleatoria.
+Color interpolado de #FFF0B0 → #E8863A → #B33A1A → transparente en 700 ms.
+Composición 'lighter' para que al superponerse den el brillo del rescoldo.
+
+<span class="c-c">DÓNDE SE INTENSIFICA</span>
+Reposo general      → un punto tenue, casi imperceptible
+Sección gastronómica → densidad ×3, las brasas suben más
+Sobre una foto de plato → el cursor crece y arrastra una estela
+Sobre un botón      → las partículas orbitan el borde del botón
+Sección Callao      → las brasas cambian a los colores chalacos
+
+<span class="c-c">CUÁNDO NO EXISTE</span>
+· En táctil: no hay puntero. Se desactiva por completo (no se descarga).
+· Con prefers-reduced-motion: no se inicializa.
+· Si el navegador reporta pocos núcleos o poca memoria: no se inicializa.
+· En la intranet: jamás. Ni un byte de esto llega a la tablet del mozo.
+
+<span class="c-c">COSTO</span>
+Máximo 120 partículas vivas. Un solo requestAnimationFrame para todo.
+Sin reflow: nunca se toca el DOM, solo el canvas. ~0.4 ms por cuadro.</pre>
+  </div>
+
+  <h3>Cargas y transiciones <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--chalaco);vertical-align:middle">Construido</span></h3>
+  <p>Pediste que la entrada a la página y el login tengan una carga creativa con la temática del restaurante. Quedaron dos, ya construidos y funcionando: la entrada a la landing y la transición del login.</p>
+
+  <div class="grid g2">
+    <div class="card">
+      <span class="lbl">Carga 01 · entrada a la landing</span>
+      <h4>El palo al carbón</h4>
+      <p>Una brocheta se dibuja de izquierda a derecha y los trozos de carne caen sobre ella uno a uno: <strong>cada trozo es un 20 % de carga real</strong>, no una barra falsa. Cuando cae el quinto, el palo baja a la parrilla, revienta en brasas y el estallido revela el hero.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Carga 02 · login</span>
+      <h4>La brasa que prende</h4>
+      <p>Al enviar el formulario, el botón se contrae en un carbón que se enciende: el brillo recorre el borde, sube ceniza y el resplandor barre la pantalla hacia el panel que corresponde al rol. Dura <strong>menos de un segundo</strong>.</p>
+    </div>
+  </div>
+
+  <div class="note"><strong>La regla que protege esto de volverse molesto.</strong> La animación de entrada de la landing es para un visitante que llega una vez: puede durar 1.8 segundos y vale la pena. La del login es para un mozo que entra todas las noches y para un cajero que puede reingresar cinco veces en un turno: <strong>máximo 900 ms, y se salta con cualquier toque</strong>. Además, la primera carga guarda una marca en el navegador: dentro de la misma sesión la animación ya no se repite. Una animación que enamora la primera vez se odia la número veinte, y quienes más van a usar este sistema son justamente los que la verán veinte veces.</p></div>
+
+  <h3>Coreografía del scroll</h3>
+  <div class="tw">
+  <table>
+    <thead><tr><th class="num">Tramo</th><th>Qué pasa</th><th>Técnica</th></tr></thead>
+    <tbody>
+      <tr><td class="num">0 – 100 vh</td><td>Video a pantalla completa. El logo entra con una fundida desde el humo; el titular sube por líneas con máscara.</td><td>GSAP timeline al cargar, sin esperar al scroll</td></tr>
+      <tr><td class="num">100 – 160 vh</td><td>El video se encoge hacia un rectángulo de la derecha y baja de opacidad mientras entra «Del Callao para tu mesa».</td><td>ScrollTrigger con <code>scrub</code>, transformando escala y radio</td></tr>
+      <tr><td class="num">160 – 320 vh</td><td>Bloques editoriales alternados. Las fotos entran con máscara vertical y un 8 % de paralaje; los textos, línea por línea.</td><td><code>clip-path</code> animado + <code>SplitText</code></td></tr>
+      <tr><td class="num">320 – 520 vh</td><td>La carta. Las tarjetas aparecen escalonadas cada 60 ms al entrar en pantalla. Al pasar el puntero, la foto hace un zoom del 4 % y el precio se subraya.</td><td>Observador de intersección, no scrub</td></tr>
+      <tr><td class="num">520 – 620 vh</td><td>Ruptura Callao. El fondo pasa de papel a carbón en 300 ms; las letras de cartel entran desde abajo con rebote corto; el cursor cambia de color.</td><td>Cambio de tokens CSS + timeline</td></tr>
+      <tr><td class="num">620 vh – fin</td><td>Datos, mapa y pie. Sin animación: aquí el visitante busca información, no espectáculo.</td><td>—</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p><strong>Presupuesto de rendimiento innegociable:</strong> LCP por debajo de 2.5 s en 4G, CLS por debajo de 0.1, JavaScript de la landing por debajo de 180 KB comprimido. Si una animación no cabe en ese presupuesto, se cae la animación, no el presupuesto.</p>
+
+  <h3>Propuestas de frase para el hero</h3>
+  <ul>
+    <li><strong>«Setenta y cinco años sobre el mismo carbón»</strong> — mi favorita: la antigüedad es el activo y nadie más puede decirla.</li>
+    <li>«El primer puerto tiene su propio sabor»</li>
+    <li>«Aquí la parrilla habla chalaco»</li>
+    <li>«Del fuego al corazón del Callao» — la tuya, funciona bien por el doble sentido con el corazón de res.</li>
+    <li>«Desde 1949, en la misma esquina»</li>
+  </ul>
+
+  <h3>Material que me falta de tu parte</h3>
+  <p>Lo que enviaste — logo, dos logos de Callao, tres fotos de platos y el video — alcanza para empezar, pero no para terminar. Con marcadores claros donde falte:</p>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Espacio</th><th>Qué debe ir ahí</th><th>Indicación de toma</th><th>Estado</th></tr></thead>
+    <tbody>
+      <tr><td>Hero</td><td>Video del logo</td><td>Ya lo tengo. Hay que reencodearlo y quitarle el audio</td><td>✓ recibido</td></tr>
+      <tr><td>Hero alterno</td><td>Parrilla encendida de noche, con humo</td><td>Horizontal, luz solo del carbón, sin flash. Es la mejor foto posible de este negocio</td><td>Falta</td></tr>
+      <tr><td>Presentación</td><td>La fachada o la esquina de Sáenz Peña</td><td>Al atardecer, con el letrero encendido. Horizontal</td><td>Falta</td></tr>
+      <tr><td>Presentación</td><td>Retrato de Cecis o de quien atiende hoy</td><td>Vertical, manos trabajando, sin pose. Es lo que ninguna cadena puede copiar</td><td>Falta</td></tr>
+      <tr><td>Gastronomía</td><td>Anticuchos sobre la parrilla</td><td>Ya tengo una a 2000×1500. Sirve, pero una a contraluz con brasa viva sería mejor</td><td>✓ recibido</td></tr>
+      <tr><td>Carta</td><td>Una foto por producto — 14 en total</td><td><strong>Mismo plato, mismo fondo, misma luz, mismo ángulo (45°).</strong> Cuadradas. Esto importa más que la calidad individual: la carta se ve barata cuando cada foto es distinta</td><td>3 de 14</td></tr>
+      <tr><td>Sección Callao</td><td>4 a 6 fotos del barrio</td><td>Murales, el puerto, letreros, la calle de noche. Sirven fotos de celular: la textura urbana es el punto</td><td>Falta</td></tr>
+      <tr><td>Ambiente</td><td>Gente comiendo, mesas llenas</td><td>Con permiso de las personas. Transmite que el sitio está vivo</td><td>Falta</td></tr>
+      <tr><td>Logo</td><td>Versión vectorial</td><td>El PNG de 800×800 se pixela en pantallas grandes. Si existe el AI o el SVG original, es lo ideal; si no, lo vectorizo</td><td>PNG 800px</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="note">Sobre mejorar la calidad de las imágenes: los dos logos del Callao están a 391×511 y 680×450 px, demasiado pequeños para usarse en grande. Puedo escalarlos y limpiarlos, pero el aumento por software inventa detalle. <strong>Lo correcto es rehacer esas letras como vectores</strong> inspirados en ellas — que además es lo que pediste: inspiración, no copia. Las fotos de platos sí están en buena resolución; a esas solo les hace falta corrección de color y un recorte consistente. Todo esto lo hago en la etapa de landing, cuando tenga el material completo.</div>
+</section>
+
+<section id="s14" data-title="Decisiones que faltan">
+  <div class="sec-h"><span class="sec-n">14</span><h2>Decisiones tomadas · configuración inicial</h2></div>
+  <p class="sec-sub">Las seis preguntas abiertas están respondidas. Esto es lo que va cargado en la base de datos el primer día — los datos semilla del sistema.</p>
+
+  <div class="tw">
+  <table>
+    <thead><tr><th class="num">#</th><th>Pregunta</th><th>Respuesta</th><th>Consecuencia en el sistema</th></tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td>Régimen tributario</td><td><strong>MYPE</strong></td><td>Puede emitir boletas y facturas. El campo <code>FACTURA</code> queda habilitado.</td></tr>
+      <tr><td class="num">2</td><td>IGV en los precios</td><td><strong>Incluido, y no se muestra al cliente</strong></td><td>El sistema calcula base e IGV internamente para los reportes. La boleta imprime solo el total; la factura sí desglosa.</td></tr>
+      <tr><td class="num">3</td><td>Fuente Familiar 2</td><td><strong>S/ 96</strong></td><td>Nace activa. Los 13 productos de la carta quedan vendibles desde el día uno.</td></tr>
+      <tr><td class="num">4</td><td>Propina</td><td><strong>Fuera del sistema</strong> — va directo del cliente al mozo</td><td>El campo <code>propina</code> se queda en el esquema pero <strong>no aparece en la interfaz de caja</strong> y siempre vale cero. Un campo que nadie usa es un campo que alguien llena por error.</td></tr>
+      <tr><td class="num">5</td><td>Anulación tras enviar a cocina</td><td><strong>Caja y admin siempre; el mozo solo si está PENDIENTE</strong></td><td>Exactamente la matriz de permisos de la sección 6. Sin cambios.</td></tr>
+      <tr><td class="num">6</td><td>Mesas y zonas</td><td><strong>26 mesas en dos sedes</strong></td><td>Ver el cuadro siguiente. Cambia la disposición del mapa del mozo.</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>Las dos sedes</h3>
+  <div class="tw">
+  <table>
+    <thead><tr><th>Sede</th><th>Dirección</th><th>Mesas</th><th>Zonas</th><th>Mozos</th><th>Horario</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Cecis Callao</strong><br><code>sede_id = 1</code></td><td>Av. Sáenz Peña 1480, cruce con Guardia Chalaca</td><td class="num"><strong>14</strong></td><td>Salón principal (mesas 1–7)<br>Salón interior (mesas 8–14)</td><td class="num">2</td><td>16:00 – 23:00</td></tr>
+      <tr><td><strong>Cecis Fundo La Chalaca</strong><br><code>sede_id = 2</code></td><td>Av. Fernandini, Urb. Fundo La Chalaca — también en el Callao</td><td class="num"><strong>12</strong></td><td>Salón único (mesas 1–12)</td><td class="num">1</td><td>16:00 – 23:00</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="grid g2">
+    <div class="card">
+      <span class="lbl">Consecuencia 01</span>
+      <h4>La numeración se repite entre sedes, y está bien</h4>
+      <p>Las dos tienen «Mesa 1». El índice único es <code>(sede_id, numero)</code>, no <code>numero</code> solo: cada sede numera desde 1 y el mozo ve los números que ya usa el equipo. Nadie tiene que aprender numeración nueva.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Consecuencia 02</span>
+      <h4>El mapa del mozo se divide por zonas en la sede 1</h4>
+      <p>Catorce mesas en una sola cuadrícula obligan a buscar. Con dos bloques rotulados —«Salón principal» y «Salón interior»— el mozo encuentra la mesa donde su cabeza ya la tiene ubicada. La sede 2 usa cuadrícula simple.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Consecuencia 03 · nueva</span>
+      <h4>Admin y caja cambian de sede sin volver a entrar</h4>
+      <p>Como es un negocio familiar, quien administra y quien cobra necesitan ver los dos locales. Se agrega la tabla <code>usuario_sede</code>: admin y caja quedan habilitados en ambas sedes y alternan desde un selector en la barra superior; la sede activa vive en <code>sesion.sede_activa</code>. <strong>El mozo y la cocina no tienen ese selector</strong> — están físicamente en un solo local y verlo solo les daría oportunidad de equivocarse de mesa.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Consecuencia 04</span>
+      <h4>Dos mozos en la sede 1 hacen real el riesgo de colisión</h4>
+      <p>Con dos personas tomando pedidos a la vez, la garantía de «una sola atención abierta por mesa» deja de ser teórica. Es la misma noche en que se pone a prueba.</p>
+    </div>
+    <div class="card">
+      <span class="lbl">Consecuencia 05</span>
+      <h4>Un solo mozo en la sede 2: el respaldo importa</h4>
+      <p>Si se le apaga la tablet, no hay quien lo cubra. Por eso caja debe poder tomar pedidos también — ya está en la matriz de permisos — y el tablero «Listos para recoger» se ve desde caja.</p>
+    </div>
+  </div>
+
+  <h3>Cuántas tablets hacen falta</h3>
+  <ul>
+    <li><strong>Sede 1:</strong> 2 tablets de mozo + 1 pantalla de cocina + la PC de caja. Cuatro dispositivos.</li>
+    <li><strong>Sede 2:</strong> 1 tablet de mozo + 1 pantalla de cocina + la PC de caja. Tres dispositivos.</li>
+    <li>Con tan pocos mozos, <strong>el PIN corto sí conviene</strong>: cada uno usa siempre la misma tablet, inicia sesión al empezar el turno y desbloquea con 4 dígitos el resto de la noche.</li>
+  </ul>
+</section>
+
+<section id="s15" data-title="Hoja de ruta">
+  <div class="sec-h"><span class="sec-n">15</span><h2>Hoja de ruta revisada</h2></div>
+  <p class="sec-sub">Tus quince etapas, reordenadas por dependencia real y por lo que te conviene poder mostrar antes. Los dos cambios de fondo: la landing sube de la posición 13 a la 4, y aparecen dos etapas que faltaban — caja y pruebas de sala.</p>
+
+  <div class="tw">
+  <table>
+    <thead><tr><th class="num">Etapa</th><th>Entregable</th><th>Depende de</th><th>Se puede mostrar</th></tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td><strong>Base de datos.</strong> Esquema completo, migraciones y datos semilla con la carta real</td><td>—</td><td>Al profesor: el modelo y el DDL</td></tr>
+      <tr><td class="num">2</td><td><strong>Núcleo del backend.</strong> Prisma, servicios base, validación, manejo de errores</td><td>1</td><td>—</td></tr>
+      <tr><td class="num">3</td><td><strong>Catálogo.</strong> Productos, categorías, precios, agotados, subida de fotos</td><td>2</td><td>Panel de productos funcionando</td></tr>
+      <tr><td class="num">4</td><td><strong>★ Landing.</strong> Estructura, secciones, carta en vivo desde PostgreSQL</td><td>3</td><td><strong>A la dueña, al profesor, en redes</strong></td></tr>
+      <tr><td class="num">5</td><td><strong>Animación y afinado visual.</strong> Scroll, cursor de fuego, video optimizado, rendimiento</td><td>4</td><td>La landing terminada</td></tr>
+      <tr><td class="num">6</td><td><strong>Autenticación.</strong> Login, sesiones, roles, permisos, trabajadores</td><td>2</td><td>Acceso con tres usuarios de prueba</td></tr>
+      <tr><td class="num">7</td><td><strong>Mesas y atenciones.</strong> Mapa, apertura y cierre, estados derivados</td><td>6</td><td>Panel de salón</td></tr>
+      <tr><td class="num">8</td><td><strong>Sistema del mozo.</strong> Toma de pedido, notas, fuera de carta, rondas</td><td>7</td><td>Demostración completa en tablet</td></tr>
+      <tr><td class="num">9</td><td><strong>Sistema de cocina.</strong> Cola, estados, cronómetros, vista por producto</td><td>8</td><td>Mozo y cocina conversando</td></tr>
+      <tr><td class="num">10</td><td><strong>Tiempo real.</strong> Socket.IO, salas, notificaciones persistentes, reconexión</td><td>9</td><td><strong>La demostración que impresiona</strong></td></tr>
+      <tr><td class="num">11</td><td><strong>Clientes.</strong> Alta, búsqueda por trigramas, deduplicación</td><td>6</td><td>Buscador con autocompletado</td></tr>
+      <tr><td class="num">12</td><td><strong>★ Caja.</strong> Jornada, arqueo ciego, movimientos <em>(etapa nueva)</em></td><td>7</td><td>Cierre de caja</td></tr>
+      <tr><td class="num">13</td><td><strong>Comprobantes.</strong> Boleta, factura interna, correlativos, PDF</td><td>11, 12</td><td>Boleta impresa</td></tr>
+      <tr><td class="num">14</td><td><strong>Reportes.</strong> Periodos, rankings, por mozo, exportación</td><td>13</td><td>Dashboard con datos reales</td></tr>
+      <tr><td class="num">15</td><td><strong>★ Prueba de sala.</strong> Una noche real con el equipo, en paralelo al cuaderno <em>(etapa nueva)</em></td><td>14</td><td>El sistema aprobado por quienes lo usan</td></tr>
+      <tr><td class="num">16</td><td><strong>Responsive, accesibilidad y despliegue.</strong> Ajuste por dispositivo, pruebas, backups, dominio</td><td>15</td><td>En producción</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="note"><strong>Sobre la etapa 15.</strong> No pongas el sistema a operar solo la primera noche. Que el mozo tome los pedidos en la tablet <em>y</em> en el cuaderno durante dos o tres noches. Vas a encontrar cosas que ningún documento predice — que el mozo apoya la tablet en un sitio donde no llega el WiFi, que la pantalla de cocina se ensucia de grasa, que nadie usa el botón que pusiste primero. Esa semana vale más que las quince etapas anteriores juntas.</div>
+
+  <h3>Qué hago en cuanto me digas que avance</h3>
+  <ol>
+    <li><code>schema.prisma</code> completo con las 24 tablas, más las migraciones SQL.</li>
+    <li><code>seed.ts</code> con tus 4 categorías, 13 productos, precios reales y los componentes de cada combo. <strong>Entregado y probado.</strong></li>
+    <li>Las vistas <code>v_mesa</code>, <code>v_cola_cocina</code> y <code>v_produccion</code>.</li>
+    <li><code>docker-compose.yml</code> con PostgreSQL 16 listo para levantar en tu máquina con un comando.</li>
+    <li>Consultas de prueba que demuestran que el precio histórico, el correlativo y el bloqueo de mesa funcionan.</li>
+  </ol>
+</section>
+
+<div class="foot">
+  <div><strong>Anticuchería Cecis</strong> — Av. Sáenz Peña 1480, Callao · desde 1949</div>
+  <div>Dossier técnico v1.0 · 06.09.2026 · 19 hallazgos · 24 tablas · 16 etapas</div>
+  <div>Nada de este documento está construido todavía. Es el plano antes del ladrillo.</div>
+</div>
+</main>
+</div>
+
+<script>
+(function(){
+  var root = document.documentElement;
+  var btn = document.getElementById('tt');
+  btn.addEventListener('click', function(){
+    var cur = root.getAttribute('data-theme');
+    if(!cur){
+      var dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      cur = dark ? 'dark' : 'light';
+    }
+    root.setAttribute('data-theme', cur === 'dark' ? 'light' : 'dark');
+  });
+
+  var secs = Array.prototype.slice.call(document.querySelectorAll('section[id]'));
+  var rail = document.getElementById('rail');
+  var links = [];
+  secs.forEach(function(s, i){
+    var li = document.createElement('li');
+    var a = document.createElement('a');
+    a.href = '#' + s.id;
+    var n = document.createElement('em');
+    n.textContent = String(i).padStart(2,'0');
+    var t = document.createElement('span');
+    t.textContent = s.getAttribute('data-title') || s.id;
+    a.appendChild(n); a.appendChild(t);
+    li.appendChild(a); rail.appendChild(li); links.push(a);
+  });
+
+  var pg = document.getElementById('pg');
+  function onScroll(){
+    var h = document.documentElement.scrollHeight - window.innerHeight;
+    pg.style.width = (h > 0 ? (window.scrollY / h) * 100 : 0) + '%';
+    var y = window.scrollY + 120, active = 0;
+    for(var i=0;i<secs.length;i++){ if(secs[i].offsetTop <= y) active = i; }
+    for(var j=0;j<links.length;j++){ links[j].classList.toggle('on', j === active); }
+  }
+  var tick = false;
+  window.addEventListener('scroll', function(){
+    if(!tick){ window.requestAnimationFrame(function(){ onScroll(); tick = false; }); tick = true; }
+  }, {passive:true});
+  onScroll();
+})();
+</script>
+
+</body>
+</html>

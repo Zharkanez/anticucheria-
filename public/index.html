@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Anticuchería Cecis</title>
+  <meta name="description" content="Anticuchería Cecis — anticuchos de corazón de res al carbón en el Callao desde 1949.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Bungee&family=Barlow:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Barlow+Condensed:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/landing.css">
+</head>
+<body>
+
+
+<div id="loader">
+  <div class="parrilla" id="parrilla"><div class="brasas"></div><div class="rejilla"></div></div>
+  <div class="l-col">
+    <div class="l-logo" id="llogo"><img src="assets/img/logo-disco.jpg" alt="Anticuchería Cecis"></div>
+    <div class="palo-wrap" id="paloWrap"><div class="palo-stick" id="stick"></div></div>
+    <div class="mecha-box">
+      <div class="mecha"><div class="mecha-quemada" id="quemada"></div><div class="mecha-punta" id="punta"></div></div>
+      <div class="cuenta" id="cuenta">0</div>
+    </div>
+    <div class="l-marca" id="lmarca">
+      <b>Anticuchería Cecis</b>
+      <span>Desde 1949 · Callao</span>
+    </div>
+  </div>
+  <button class="l-skip" id="skip" type="button">Saltar</button>
+</div>
+
+<canvas id="fx"></canvas>
+<div id="aro"></div>
+<div id="nucleo"></div>
+
+<div class="nav-bg" id="navbg"></div>
+<nav class="nav" id="nav">
+  <a href="#top" class="nav-logo"><img src="assets/img/logo-cecis.png" alt="Anticuchería Cecis"></a>
+  <div class="nav-est"><i></i>Abierto hoy · 16:00 – 23:00</div>
+  <div class="nav-links">
+    <a href="#historia">Historia</a>
+    <a href="#carta">La carta</a>
+    <a href="#callao">El Callao</a>
+    <a href="#sedes">Sedes</a>
+    <a class="nav-wa" href="https://wa.me/51907905953?text=Hola%20Cecis%2C%20quisiera%20hacer%20un%20pedido" target="_blank" rel="noopener">Pedir</a>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="hero-vid">
+    <video id="heroVideo" autoplay muted loop playsinline preload="auto" poster="assets/video/hero-poster.jpg">
+      <source src="assets/video/hero-loop.mp4" type="video/mp4">
+    </video>
+  </div>
+  <div class="hero-foot">
+    <div class="kicker">Anticuchos al carbón · Callao</div>
+    <h1>La esquina de Sáenz Peña<br>huele igual desde 1949</h1>
+    <div class="hero-cta">
+      <a href="#carta" class="btn">Ver la carta</a>
+      <a href="#sedes" class="btn ghost">Dónde estamos</a>
+    </div>
+  </div>
+</header>
+
+<div class="cinta" aria-hidden="true"><div class="cinta-track" id="cinta"></div></div>
+
+<section class="pad" id="historia">
+  <div class="wrap">
+    <div class="hist">
+      <div>
+        <div class="eyebrow rv">Del Callao para tu mesa</div>
+        <h2 class="tit rv">La esquina<br>no se mueve</h2>
+        <p class="rv" style="margin-top:24px">Empezamos con una carretilla en Sáenz Peña con Guardia Chalaca, entre los trabajadores del puerto y los que pasaban de noche.</p>
+        <p class="rv">El secreto nunca fue complicado: un aderezo intenso y una forma particular de cortar el corazón de res. Con eso bastó para que la esquina se volviera parada obligatoria de las parrilladas criollas.</p>
+        <p class="rv">Setenta y cinco años después seguimos ahí, con carbón y no con gas, y con las mismas manos de la familia sobre la parrilla.</p>
+        <div class="pill-row rv">
+          <a href="#carta" class="btn dark">La carta</a>
+          <a class="btn" href="https://wa.me/51907905953?text=Hola%20Cecis%2C%20quisiera%20hacer%20un%20pedido" target="_blank" rel="noopener">Pedir por WhatsApp</a>
+        </div>
+      </div>
+      <figure class="hist-img rv" style="margin:0">
+        <img src="assets/img/anticuchos.jpg" alt="Dos platos de anticucho de corazón de res con papa dorada">
+        <figcaption>Corazón de res al carbón, con papa</figcaption>
+      </figure>
+    </div>
+
+    <div class="cifras rv">
+      <div class="cifra"><b>1949</b><span>El primer palo</span></div>
+      <div class="cifra"><b>3</b><span>Generaciones</span></div>
+      <div class="cifra"><b>2</b><span>Locales chalacos</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="banda">
+  <img src="assets/img/parrilla.jpg" alt="Anticuchos de corazón de res sobre la parrilla al carbón">
+  <div class="bt">
+    <h2 class="rv">El fuego hace lo suyo</h2>
+    <p class="rv">Se siente en el borde tostado del anticucho y en el humo que se te queda en la ropa cuando sales.</p>
+  </div>
+</section>
+
+<section class="carta pad" id="carta">
+  <div class="wrap">
+    <div class="centro">
+      <div class="eyebrow rv">La carta</div>
+      <h2 class="tit rv">Todo sale<br>de la misma brasa</h2>
+      <p class="rv" style="margin-top:22px; color:var(--tinta-2); font-size:18px">Anticuchos de corazón de res, pancita, choncholí, criadilla, rachi y mollejitas. Todo al carbón, todo con papa.</p>
+    </div>
+
+    <div class="platos">
+      <div class="plato rv"><img src="assets/img/anticuchos.jpg" alt="Porción de anticuchos con papa"><b>Porción de anticuchos</b></div>
+      <div class="plato rv"><img src="assets/img/pancita.jpg" alt="Porción de pancita al carbón"><b>Pancita</b></div>
+      <div class="plato rv"><img src="assets/img/rachi-mollejitas.jpg" alt="Plato mixto con choclo y papa dorada"><b>Rachi y mollejitas</b></div>
+      <div class="plato rv"><img src="assets/img/choncholi.jpg" alt="Choncholí con carne, papa y cebollitas"><b>Choncholí</b></div>
+    </div>
+
+    <div class="carta-nota rv">
+      <b>Y no solo anticuchos</b>
+      De la misma parrilla también sale el pollo a la parrilla, la chuleta y el hígado. Pregunta por la carta completa en el local o escríbenos por WhatsApp.
+    </div>
+
+    <div class="masdos">
+      <div class="mas rv"><i>También</i><b>Combinados</b><span>Para probar de todo un poco, en un solo plato.</span></div>
+      <div class="mas rv"><i>Y para la mesa</i><b>Fuentes familiares</b><span>Porque nadie viene solo, y a la segunda ronda siempre se pide más.</span></div>
+    </div>
+
+    <div class="centro" style="margin-top:42px">
+      <a class="btn rv" href="https://wa.me/51907905953?text=Hola%20Cecis%2C%20me%20pasan%20la%20carta%20por%20favor" target="_blank" rel="noopener">Pídela por WhatsApp</a>
+    </div>
+  </div>
+</section>
+
+<section class="callao" id="callao">
+  <div class="wrap chicha">
+    <span class="ch-l ch-1 rv">Fundado en el</span>
+    <span class="ch-l ch-2 rv">CALLAO</span>
+    <p class="rv">Primer puerto del Perú. No es un restaurante que queda en el Callao: es del Callao.</p>
+    <div class="ch-tags rv">
+      <b class="t1">SÁENZ PEÑA</b>
+      <b class="t2">GUARDIA CHALACA</b>
+      <b class="t3">FUNDO LA CHALACA</b>
+      <b class="t4">AL CARBÓN</b>
+    </div>
+  </div>
+</section>
+
+<section class="pad" id="sedes">
+  <div class="wrap">
+    <div class="centro">
+      <div class="eyebrow rv">Dónde encontrarnos</div>
+      <h2 class="tit rv">Dos locales,<br>un solo carbón</h2>
+    </div>
+    <div class="sedes">
+      <div class="sede rv">
+        <div class="n">La original</div>
+        <h4>Sáenz Peña</h4>
+        <p>Av. Sáenz Peña 1480<br>Cruce con Av. Guardia Chalaca<br>Callao</p>
+        <div class="h">Lunes a domingo · 16:00 – 23:00</div>
+        <a class="btn" href="https://wa.me/51907905953?text=Hola%20Cecis%20S%C3%A1enz%20Pe%C3%B1a%2C%20quisiera%20hacer%20un%20pedido" target="_blank" rel="noopener">Pedir aquí</a>
+      </div>
+      <div class="sede rv">
+        <div class="n">Segundo local</div>
+        <h4>Fernandini</h4>
+        <p>Av. Fernandini<br>Urb. Fundo La Chalaca<br>Callao</p>
+        <div class="h">Lunes a domingo · 16:00 – 23:00</div>
+        <a class="btn" href="https://wa.me/51907905953?text=Hola%20Cecis%20Fernandini%2C%20quisiera%20hacer%20un%20pedido" target="_blank" rel="noopener">Pedir aquí</a>
+      </div>
+      <div class="sede rv" style="border-style:dashed">
+        <div class="n">Pendiente</div>
+        <h4>Redes</h4>
+        <p>Falta conectar Instagram y TikTok, y el enlace de Google Maps de cada local. Pásamelos y los enchufo aquí y en el pie de página.</p>
+        <div class="h" style="color:var(--tinta-3)">Espacio reservado</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-in">
+      <div class="foot-marca"><i>Anticuchería</i>CECIS<br><span style="font-family:'Barlow Condensed',sans-serif;font-size:13px;letter-spacing:.2em;color:#9C8A76">DESDE 1949</span></div>
+      <div class="foot-col">
+        <b>Sáenz Peña</b>
+        <span>Av. Sáenz Peña 1480</span>
+        <span>esq. Guardia Chalaca</span>
+      </div>
+      <div class="foot-col">
+        <b>Fernandini</b>
+        <span>Av. Fernandini</span>
+        <span>Urb. Fundo La Chalaca</span>
+      </div>
+      <div class="foot-col">
+        <b>Horario</b>
+        <span>Lunes a domingo</span>
+        <span>16:00 – 23:00</span>
+      </div>
+      <div class="foot-col">
+        <b>Pedidos</b>
+        <a href="https://wa.me/51907905953" target="_blank" rel="noopener">+51 907 905 953</a>
+        <a href="https://www.facebook.com/AnticucheriaCecis" target="_blank" rel="noopener">Facebook</a>
+      </div>
+    </div>
+    <div class="foot-btm">
+      <span>Anticuchería Cecis — Callao, Perú</span>
+      <span>Personal del restaurante · <a href="sistema.html">Acceso al sistema</a></span>
+    </div>
+  </div>
+</footer>
+
+<a class="wa-float" id="waFloat" href="https://wa.me/51907905953?text=Hola%20Cecis%2C%20quisiera%20hacer%20un%20pedido" target="_blank" rel="noopener">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.25-1.38a9.9 9.9 0 0 0 4.79 1.22h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2Zm0 1.67c2.2 0 4.27.86 5.83 2.42a8.2 8.2 0 0 1 2.41 5.82c0 4.54-3.7 8.24-8.25 8.24a8.23 8.23 0 0 1-4.2-1.15l-.3-.18-3.11.82.83-3.04-.2-.31a8.19 8.19 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24Zm-2.6 4.1c-.14 0-.36.05-.55.26-.19.2-.72.7-.72 1.72s.74 2 .84 2.14c.1.14 1.44 2.3 3.55 3.14 1.75.7 2.11.56 2.49.52.38-.03 1.22-.5 1.4-.98.17-.48.17-.9.12-.98-.05-.09-.19-.14-.4-.24-.2-.1-1.22-.6-1.41-.67-.19-.07-.33-.1-.47.1-.14.2-.53.67-.65.81-.12.14-.24.16-.44.05-.2-.1-.86-.32-1.63-1.01-.6-.54-1.01-1.2-1.13-1.4-.12-.2-.01-.31.09-.41.09-.09.2-.24.3-.36.1-.12.13-.2.2-.34.06-.14.03-.26-.02-.36-.05-.1-.44-1.13-.62-1.54-.16-.4-.33-.35-.45-.35Z"/></svg>
+  <span>Pedir</span>
+</a>
+
+<script src="js/landing.js"></script>
+</body>
+</html>

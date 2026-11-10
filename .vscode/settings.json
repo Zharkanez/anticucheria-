@@ -1,0 +1,20 @@
+{
+  "editor.formatOnSave": true,
+  "editor.tabSize": 2,
+  "files.eol": "\n",
+  "liveServer.settings.root": "/public",
+  "liveServer.settings.port": 5500,
+  "cSpell.language": "es",
+  "files.associations": { "*.sql": "sql" },
+  "sqltools.connections": [
+    {
+      "name": "Cecis local",
+      "driver": "PostgreSQL",
+      "server": "localhost",
+      "port": 5432,
+      "database": "cecis",
+      "username": "cecis",
+      "password": "cambiar_esta_clave"
+    }
+  ]
+}

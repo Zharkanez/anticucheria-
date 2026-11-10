@@ -1,0 +1,1458 @@
+(function(){
+"use strict";
+var LOGO = "assets/img/logo-disco.jpg";
+var IMG = { anticucho:"assets/img/anticuchos.jpg", pancita:"assets/img/pancita.jpg", rachi:"assets/img/rachi-mollejitas.jpg", choncholi:"assets/img/choncholi.jpg" };
+
+/* ══════════════════ DATOS ══════════════════ */
+var SEDES = [
+  {id:1, nombre:"Sáenz Peña",  dir:"Av. Sáenz Peña 1480, Callao", serie:"B001", zonas:["Salón principal","Salón interior"]},
+  {id:2, nombre:"Fernandini", dir:"Av. Fernandini, Fundo La Chalaca, Callao", serie:"B002", zonas:["Salón"]}
+];
+var CATS = [
+  {id:1, nombre:"Parrilla"}, {id:2, nombre:"Combinados"},
+  {id:3, nombre:"Fuentes familiares"}, {id:4, nombre:"Bebidas"},
+  {id:5, nombre:"Acompañamientos"}
+];
+var PRODUCTOS = [
+  {id:1,  cat:1, nombre:"Porción de anticucho", desc:"2 palos, con papa", precio:18, est:"PARRILLA", img:IMG.anticucho, min:12},
+  {id:2,  cat:1, nombre:"Pancita",              desc:"Incluye papas",    precio:16, est:"PARRILLA", img:IMG.pancita,   min:14},
+  {id:3,  cat:1, nombre:"Choncholí",            desc:"Incluye papas",    precio:16, est:"PARRILLA", img:IMG.choncholi, min:14},
+  {id:4,  cat:1, nombre:"Criadilla",            desc:"Incluye papas",    precio:16, est:"PARRILLA", min:14},
+  {id:5,  cat:1, nombre:"Mollejitas",           desc:"Incluye papas",    precio:18, est:"PARRILLA", min:13},
+  {id:6,  cat:1, nombre:"Rachi",                desc:"Porción",          precio:22, est:"PARRILLA", img:IMG.rachi,     min:16},
+  {id:7,  cat:1, nombre:"Pechuga a la parrilla",desc:"Pollo al carbón",  precio:24, est:"PARRILLA", min:18},
+  {id:8,  cat:1, nombre:"Chuleta a la parrilla",desc:"Cerdo al carbón",  precio:24, est:"PARRILLA", min:18},
+  {id:9,  cat:1, nombre:"Hígado a la parrilla", desc:"Al carbón",        precio:22, est:"PARRILLA", min:12},
+  {id:10, cat:2, nombre:"Combinado 1",          desc:"Pancita · choncholí · criadilla · 1 palo", precio:26, est:"PARRILLA", min:16},
+  {id:11, cat:2, nombre:"Mixto 2",              desc:"Rachi · pancita · choncholí · criadilla · 1 palo", precio:28, est:"PARRILLA", min:18},
+  {id:12, cat:3, nombre:"Fuente Familiar 1",    desc:"Pancita · choncholí · criadilla · 4 palos", precio:86, est:"PARRILLA", min:24},
+  {id:13, cat:3, nombre:"Fuente Familiar 2",    desc:"Pancita · choncholí · criadilla · 6 palos", precio:96, est:"PARRILLA", min:26},
+  {id:14, cat:4, nombre:"Gaseosa personal",     desc:"Inca Kola · Coca Cola", precio:5, est:"BARRA", min:1},
+  {id:15, cat:4, nombre:"Chicha morada jarra",  desc:"1 litro",          precio:12, est:"BARRA", min:2},
+  {id:16, cat:4, nombre:"Cerveza",              desc:"Botella 620 ml",   precio:11, est:"BARRA", min:1},
+  {id:17, cat:5, nombre:"Porción de choclo",    desc:"Choclo sancochado", precio:6,  est:"COCINA", min:5},
+  {id:18, cat:5, nombre:"Porción de papa",      desc:"Papa dorada",       precio:5,  est:"COCINA", min:6}
+];
+var USUARIOS = [
+  {id:1, user:"admin",  clave:"admin",  nombre:"Cecilia", rol:"ADMIN",  sede:1, multi:true},
+  {id:3, user:"mozo1",  clave:"mozo1",  nombre:"Carlos",  rol:"MOZO",   sede:1},
+  {id:4, user:"mozo2",  clave:"mozo2",  nombre:"Ana",     rol:"MOZO",   sede:1},
+  {id:5, user:"cocina1",clave:"cocina1",nombre:"Parrilla",rol:"COCINA", sede:1},
+  {id:7, user:"mozo3",  clave:"mozo3",  nombre:"Luis",    rol:"MOZO",   sede:2},
+  {id:8, user:"cocina2",clave:"cocina2",nombre:"Parrilla",rol:"COCINA", sede:2}
+];
+var METODOS = ["Efectivo","Yape","Plin","Tarjeta","Transferencia"];
+
+function mesasIniciales(){
+  var m=[], id=1;
+  for(var i=1;i<=7;i++)  m.push({id:id++, sede:1, num:i, zona:"Salón principal", cap:4});
+  for(var i=8;i<=14;i++) m.push({id:id++, sede:1, num:i, zona:"Salón interior",  cap:4});
+  for(var i=1;i<=12;i++) m.push({id:id++, sede:2, num:i, zona:"Salón",           cap:4});
+  return m;
+}
+
+/* ══════════════════ ESTADO ══════════════════ */
+var S = null, seq = {at:1, it:1, cp:1};
+var LS = "cecis_sistema_v2";
+
+/* ══════════════════ CAPA DE API Y BASE DE DATOS DINÁMICA ══════════════════ */
+var API = {
+  activo: false,
+  isPostgres: false,
+  async req(url, metodo, body) {
+    try {
+      var opt = { method: metodo || "GET", headers: {} };
+      if (body) {
+        opt.headers["Content-Type"] = "application/json";
+        opt.body = JSON.stringify(body);
+      }
+      var res = await fetch(url, opt);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (e) {
+      return null;
+    }
+  },
+  async login(user, password) {
+    return await this.req("/api/auth/login", "POST", { user: user, password: password });
+  },
+  async sincronizar() {
+    var data = await this.req("/api/estado");
+    if (data && data.ok && data.s) {
+      this.activo = true;
+      this.isPostgres = !!data.isPostgres;
+      S = data.s;
+      actualizarBadgeBd();
+      render();
+    }
+  },
+  async abrirAtencion(mesaId, mozoId, comensales, nombreRef, sede) {
+    return await this.req("/api/atenciones", "POST", {
+      mesaId: mesaId, mozoId: mozoId, comensales: comensales, nombreRef: nombreRef, sede: sede
+    });
+  },
+  async agregarComanda(atencionId, lineas, usuarioId) {
+    return await this.req("/api/atenciones/" + atencionId + "/comandas", "POST", {
+      lineas: lineas, usuarioId: usuarioId
+    });
+  },
+  async moverItems(ids, nuevoEstado) {
+    return await this.req("/api/items/estado", "POST", { ids: ids, nuevoEstado: nuevoEstado });
+  },
+  async anularItem(id, motivo, usuario) {
+    return await this.req("/api/items/anular", "POST", { id: id, motivo: motivo, usuario: usuario });
+  },
+  async asignarPrecios(precios, usuario) {
+    return await this.req("/api/items/precios", "POST", { precios: precios, usuario: usuario });
+  },
+  async emitirComprobante(atencionId, tipo, cliente, pagos, usuarioId) {
+    return await this.req("/api/comprobantes", "POST", {
+      atencionId: atencionId, tipo: tipo, cliente: cliente, pagos: pagos, usuarioId: usuarioId
+    });
+  },
+  async guardarProducto(p) {
+    return await this.req("/api/productos", "POST", p);
+  },
+  async eliminarProducto(id) {
+    return await this.req("/api/productos/" + id, "DELETE");
+  },
+  async reset() {
+    return await this.req("/api/reset", "POST");
+  },
+  iniciarSSE() {
+    if (typeof EventSource === "undefined") return;
+    try {
+      var es = new EventSource("/api/events");
+      es.onmessage = function() { API.sincronizar(); };
+      var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "base_reiniciada", "precios_asignados"];
+      evts.forEach(function(ev) {
+        es.addEventListener(ev, function() { API.sincronizar(); });
+      });
+    } catch(e) {}
+  }
+};
+
+function actualizarBadgeBd(){
+  var d = el("demo");
+  if(!d) return;
+  var b = el("dbBadge");
+  if(!b){
+    b = document.createElement("span");
+    b.id = "dbBadge";
+    d.insertBefore(b, d.firstChild);
+  }
+  b.className = "badge " + (API.isPostgres ? "b-listo" : "b-prep");
+  b.textContent = API.isPostgres ? "PostgreSQL" : "Motor Dinámico";
+  b.style.marginRight = "8px";
+  b.title = API.isPostgres ? "Conectado a base de datos PostgreSQL" : "Modo local reactivo";
+}
+
+function nuevoEstado(){
+  seq = {at:1, it:1, cp:1};
+  return {
+    mesas: mesasIniciales(),
+    cats: CATS.map(function(c){ return Object.assign({}, c); }),
+    productos: PRODUCTOS.map(function(p){ return Object.assign({}, p, {estado:"ACTIVO"}); }),
+    atenciones: [],
+    comprobantes: [],
+    jornada: {1:{abierta:true, inicial:200, desde:Date.now()}, 2:{abierta:true, inicial:150, desde:Date.now()}},
+    correl: {1:147, 2:62},
+    auditoria: []
+  };
+}
+
+function guardar(){
+  try{ localStorage.setItem(LS, JSON.stringify({s:S, seq:seq})); }catch(e){}
+}
+function cargar(){
+  try{
+    var raw = localStorage.getItem(LS);
+    if(raw){ var o=JSON.parse(raw); if(o && o.s && o.s.mesas){ S=o.s; seq=o.seq||seq; return true; } }
+  }catch(e){}
+  return false;
+}
+
+/* datos de prueba: tres mesas con historia, para que se vea vivo */
+function sembrar(){
+  S = nuevoEstado();
+  var t = Date.now();
+  // Mesa 4 — dos rondas, un ítem listo esperando al mozo
+  var a1 = abrirAtencion(mesaPorNum(1,4).id, 3, 4, t-42*60000);
+  agregarComanda(a1, [
+    {pid:1, cant:2, obs:"uno sin mucha sal"},
+    {pid:2, cant:1},
+    {pid:14, cant:2}
+  ], 3, t-40*60000);
+  a1.comandas[0].items.forEach(function(it){
+    if(it.est==="BARRA"){ it.estado="ENTREGADO"; it.entregadoEn=t-36*60000; }
+    else if(it.productoId===2){ it.estado="ENTREGADO"; it.entregadoEn=t-25*60000; }
+    else { it.estado="LISTO"; it.listoEn=t-3*60000; }
+  });
+  agregarComanda(a1, [{pid:6, cant:1}], 3, t-9*60000);
+  a1.comandas[1].items[0].estado="EN_PREPARACION"; a1.comandas[1].items[0].iniciadoEn=t-6*60000;
+
+  // Mesa 7 — pedido fuera de carta esperando precio
+  var a2 = abrirAtencion(mesaPorNum(1,7).id, 4, 2, t-18*60000);
+  agregarComanda(a2, [{pid:5, cant:1}, {libre:"Rachi con mollejitas", cant:1}], 4, t-16*60000);
+
+  // Mesa 11 — recién abierta, todo pendiente
+  var a3 = abrirAtencion(mesaPorNum(1,11).id, 3, 6, t-7*60000);
+  agregarComanda(a3, [{pid:12, cant:1}, {pid:15, cant:1}], 3, t-6*60000);
+
+  // Para llevar
+  var a4 = abrirAtencion(null, 4, null, t-12*60000, "José");
+  agregarComanda(a4, [{pid:10, cant:1}], 4, t-11*60000);
+  a4.comandas[0].items[0].estado="EN_PREPARACION"; a4.comandas[0].items[0].iniciadoEn=t-8*60000;
+
+  // Sede 2 — una mesa abierta
+  var a5 = abrirAtencion(mesaPorNum(2,3).id, 7, 3, t-22*60000);
+  agregarComanda(a5, [{pid:11, cant:2}, {pid:16, cant:3}], 7, t-20*60000);
+  a5.comandas[0].items.forEach(function(it){ if(it.est==="BARRA"){ it.estado="ENTREGADO"; } });
+
+  // Dos ventas ya cobradas hoy, para que el dashboard tenga números
+  ventaHistorica(1, [[1,2],[2,1],[14,2]], t-140*60000, "Efectivo");
+  ventaHistorica(1, [[6,1],[5,1],[16,2]], t-95*60000, "Yape");
+  ventaHistorica(1, [[12,1],[14,4]], t-70*60000, "Efectivo");
+  ventaHistorica(2, [[10,2],[15,1]], t-110*60000, "Efectivo");
+
+  // historial de días anteriores, para poder probar el filtro por fechas
+  var D = 86400000;
+  var pasadas = [
+    [1, 1, [[1,3],[2,2],[14,4]], "Efectivo"], [1, 1, [[6,2],[16,3]], "Yape"],
+    [1, 2, [[12,1],[1,2],[15,1]], "Efectivo"], [1, 2, [[11,1],[5,1]], "Tarjeta"],
+    [1, 3, [[13,1],[14,6]], "Efectivo"], [1, 4, [[10,2],[16,4]], "Plin"],
+    [1, 5, [[1,4],[3,2],[15,2]], "Efectivo"], [1, 6, [[7,2],[8,1],[14,3]], "Yape"],
+    [1, 9, [[12,1],[6,1]], "Efectivo"], [1, 12, [[1,2],[9,1],[16,2]], "Transferencia"],
+    [1, 16, [[11,2],[14,2]], "Efectivo"], [1, 21, [[13,1],[5,2]], "Yape"],
+    [2, 1, [[10,1],[14,2]], "Efectivo"], [2, 3, [[1,2],[15,1]], "Yape"],
+    [2, 7, [[11,1],[16,2]], "Efectivo"], [2, 14, [[12,1],[2,1]], "Tarjeta"]
+  ];
+  pasadas.forEach(function(p){
+    var cuando = t - p[1]*D - Math.floor(Math.random()*4)*3600000;
+    ventaHistorica(p[0], p[2], cuando, p[3]);
+  });
+  guardar();
+}
+
+function ventaHistorica(sede, lineas, cuando, metodo){
+  var deSede = S.mesas.filter(function(m){return m.sede===sede;});
+  var mesa = deSede[Math.floor(Math.random()*deSede.length)];
+  var a = abrirAtencion(mesa.id, sede===1?3:7, 2, cuando);
+  a.sede = sede;
+  var items = lineas.map(function(l){ return {pid:l[0], cant:l[1]}; });
+  agregarComanda(a, items, sede===1?3:7, cuando);
+  a.comandas[0].items.forEach(function(it){ it.estado="ENTREGADO"; it.entregadoEn=cuando+900000; });
+  emitirComprobante(a, "BOLETA", null, [{metodo:metodo, monto:totalAtencion(a)}], cuando+1200000);
+}
+
+/* ══════════════════ LÓGICA ══════════════════ */
+function mesaPorNum(sede,num){ return S.mesas.filter(function(m){return m.sede===sede && m.num===num;})[0]; }
+function prod(id){ return S.productos.filter(function(p){return p.id===id;})[0]; }
+function usuario(id){
+  return USUARIOS.filter(function(u){return u.id===id;})[0] || {id:id, nombre:"—", rol:"MOZO", sede:1};
+}
+function sedeDe(id){ return SEDES.filter(function(s){return s.id===id;})[0]; }
+
+function abrirAtencion(mesaId, mozoId, comensales, cuando, nombreRef){
+  var mesa = mesaId ? S.mesas.filter(function(m){return m.id===mesaId;})[0] : null;
+  var a = {
+    id: seq.at++, sede: mesa ? mesa.sede : usuario(mozoId).sede,
+    mesaId: mesaId, nombreRef: nombreRef||null, mozoId: mozoId,
+    comensales: comensales, estado:"ABIERTA", abiertaEn: cuando||Date.now(),
+    cerradaEn:null, comandas: []
+  };
+  S.atenciones.push(a);
+  return a;
+}
+function atencionDeMesa(mesaId){
+  return S.atenciones.filter(function(a){ return a.mesaId===mesaId && (a.estado==="ABIERTA"||a.estado==="POR_COBRAR"); })[0];
+}
+function agregarComanda(at, lineas, usuarioId, cuando){
+  var c = {n: at.comandas.length+1, usuarioId: usuarioId, creadaEn: cuando||Date.now(), items:[]};
+  lineas.forEach(function(l){
+    var p = l.pid ? prod(l.pid) : null;
+    var it = {
+      id: seq.it++, productoId: p?p.id:null, libre: l.libre||null,
+      nombre: p?p.nombre:l.libre, precio: p?p.precio:null, precioDef: !!p,
+      cant: l.cant, obs: l.obs||null, est: p?p.est:"PARRILLA",
+      estado: D.estadoInicialItem(p ? p.est : "PARRILLA"),
+      creadoEn: cuando||Date.now(), listoEn:(p&&p.est==="BARRA")?(cuando||Date.now()):null,
+      iniciadoEn:null, entregadoEn:null, minObj: p?p.min:15
+    };
+    c.items.push(it);
+  });
+  at.comandas.push(c);
+  return c;
+}
+function itemsDe(at){
+  var r=[]; at.comandas.forEach(function(c){ c.items.forEach(function(i){ r.push(i); }); }); return r;
+}
+function totalAtencion(at){ return D.totalLineas(itemsDe(at)); }
+function sinPrecio(at){ return itemsDe(at).filter(function(i){return !i.precioDef && i.estado!=="ANULADO";}); }
+function sinEntregar(at){
+  return itemsDe(at).filter(function(i){ return i.estado!=="ENTREGADO" && i.estado!=="ANULADO"; });
+}
+function abiertasDe(sede){
+  return S.atenciones.filter(function(a){ return a.sede===sede && (a.estado==="ABIERTA"||a.estado==="POR_COBRAR"); });
+}
+function colaCocina(sede){
+  var r=[];
+  abiertasDe(sede).forEach(function(a){
+    a.comandas.forEach(function(c){
+      var its = c.items.filter(function(i){ return (i.estado==="PENDIENTE"||i.estado==="EN_PREPARACION") && i.est!=="BARRA"; });
+      if(its.length) r.push({at:a, com:c, items:its});
+    });
+  });
+  r.sort(function(x,y){ return x.com.creadaEn - y.com.creadaEn; });
+  return r;
+}
+function listosDe(sede){
+  var r=[];
+  abiertasDe(sede).forEach(function(a){
+    itemsDe(a).forEach(function(i){ if(i.estado==="LISTO") r.push({at:a, it:i}); });
+  });
+  return r;
+}
+function destino(at){
+  if(at.mesaId){ var m=S.mesas.filter(function(x){return x.id===at.mesaId;})[0]; return "Mesa "+pad(m.num); }
+  return "Llevar · "+at.nombreRef;
+}
+function emitirComprobante(at, tipo, cliente, pagos, cuando){
+  var sede = sedeDe(at.sede);
+  S.correl[at.sede] = D.siguienteCorrelativo(S.correl[at.sede]);
+  var total = totalAtencion(at);
+  var des = D.desglosarIGV(total);
+  var base = des.base;
+  var cp = {
+    id: seq.cp++, sede: at.sede, atencionId: at.id, tipo: tipo,
+    serie: tipo==="FACTURA" ? sede.serie.replace("B","F") : sede.serie,
+    numero: S.correl[at.sede], cliente: cliente||null,
+    base: des.base, igv: des.igv, total: des.total,
+    pagos: pagos, emitidoEn: cuando||Date.now(),
+    lineas: itemsDe(at).filter(function(i){return i.estado!=="ANULADO";}).map(function(i){
+      return {nombre:i.nombre, cant:i.cant, precio:i.precio||0, importe:(i.precio||0)*i.cant};
+    })
+  };
+  S.comprobantes.push(cp);
+  at.estado = "CERRADA"; at.cerradaEn = cp.emitidoEn;
+  return cp;
+}
+function auditar(accion, detalle){
+  S.auditoria.push({id:S.auditoria.length+1, usuario: V.user? V.user.nombre : "sistema",
+    accion:accion, detalle:detalle, cuando:Date.now()});
+}
+
+/* ══════════════════ UTILIDADES ══════════════════ */
+function pad(n){ return (n<10?"0":"")+n; }
+var D = (typeof Dominio !== "undefined") ? Dominio : null;
+function sol(n){ return D ? D.sol(n) : "S/ " + (Math.round(n*100)/100).toFixed(2); }
+function hora(ts){ var d=new Date(ts); return pad(d.getHours())+":"+pad(d.getMinutes()); }
+function mins(ts){ return Math.max(0, Math.round((Date.now()-ts)/60000)); }
+function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, function(c){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+function el(id){ return document.getElementById(id); }
+function fechaISO(ts){ var d=new Date(ts); return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate()); }
+function fechaCorta(ts){ var d=new Date(ts);
+  return pad(d.getDate())+"/"+pad(d.getMonth()+1)+"/"+d.getFullYear(); }
+function hoyISO(){ return fechaISO(Date.now()); }
+function menosDias(n){ return fechaISO(Date.now()-n*86400000); }
+function leerFiltros(){
+  var g=function(id){ var e=el(id); return e?e.value:""; };
+  V.filtros = {desde:g("fDesde"), hasta:g("fHasta"), q:g("fQ"), metodo:g("fMetodo")};
+}
+function rangoRapido(id){
+  if(id==="rHoy") V.filtros.desde = V.filtros.hasta = hoyISO();
+  if(id==="r7"){ V.filtros.desde = menosDias(6); V.filtros.hasta = hoyISO(); }
+  if(id==="r30"){ V.filtros.desde = menosDias(29); V.filtros.hasta = hoyISO(); }
+  V.filtros.q=""; V.filtros.metodo="";
+}
+function filtrar(cps){
+  var f = V.filtros, q = (f.q||"").trim().toLowerCase();
+  return cps.filter(function(c){
+    var d = fechaISO(c.emitidoEn);
+    if(f.desde && d < f.desde) return false;
+    if(f.hasta && d > f.hasta) return false;
+    if(f.metodo && !c.pagos.some(function(p){return p.metodo===f.metodo;})) return false;
+    if(q){
+      var at = S.atenciones.filter(function(a){return a.id===c.atencionId;})[0];
+      var texto = [c.serie+"-"+String(c.numero).padStart(6,"0"), c.tipo,
+        c.cliente? c.cliente.nombre : "", c.cliente? c.cliente.num : "",
+        at? destino(at) : "", c.total.toFixed(2),
+        c.lineas.map(function(l){return l.nombre;}).join(" ")].join(" ").toLowerCase();
+      if(texto.indexOf(q) < 0) return false;
+    }
+    return true;
+  });
+}
+function barraFiltros(){
+  var f = V.filtros;
+  return '<div class="card" style="margin-bottom:16px"><div class="lbl">Buscar una venta</div>'+
+    '<div class="filtros">'+
+    '<div><label>Desde</label><input type="date" id="fDesde" value="'+esc(f.desde)+'"></div>'+
+    '<div><label>Hasta</label><input type="date" id="fHasta" value="'+esc(f.hasta)+'"></div>'+
+    '<div style="flex:1.6; min-width:190px"><label>Número, cliente, mesa o producto</label>'+
+      '<input type="search" id="fQ" value="'+esc(f.q)+'" placeholder="Ej. B001-000148, Carlos, Mesa 04, rachi"></div>'+
+    '<div><label>Método de pago</label><select id="fMetodo"><option value="">Todos</option>'+
+      METODOS.map(function(m){return '<option'+(f.metodo===m?" selected":"")+'>'+m+'</option>';}).join("")+
+    '</select></div>'+
+    '</div><div class="split" style="margin-top:10px">'+
+    '<button class="btn o sm" type="button" id="rHoy">Hoy</button>'+
+    '<button class="btn o sm" type="button" id="r7">Últimos 7 días</button>'+
+    '<button class="btn o sm" type="button" id="r30">Últimos 30 días</button>'+
+    '<button class="btn o sm" type="button" id="fLimpiar">Limpiar</button></div></div>';
+}
+function toast(titulo, msg, rojo){
+  var d=document.createElement("div");
+  d.className="toast"+(rojo?" rojo":"");
+  d.innerHTML="<b>"+esc(titulo)+"</b>"+esc(msg);
+  el("toasts").appendChild(d);
+  setTimeout(function(){ d.style.transition="opacity .4s"; d.style.opacity="0";
+    setTimeout(function(){ d.remove(); },400); }, 4200);
+}
+var ESTADOS = {PENDIENTE:["b-pend","Pendiente"], EN_PREPARACION:["b-prep","En preparación"],
+  LISTO:["b-listo","Listo"], ENTREGADO:["b-entr","Entregado"], ANULADO:["b-anul","Anulado"]};
+function badge(e){ var x=ESTADOS[e]; return '<span class="badge '+x[0]+'">'+x[1]+'</span>'; }
+
+/* ══════════════════ VISTA ══════════════════ */
+var V = {user:null, sede:1, vista:"salon", tab:"dash", mesaId:null, cat:0, borrador:[], kdsModo:"pedido",
+  tkAbierto:false, filtros:{desde:"", hasta:"", q:"", metodo:""}, qProd:"", verArchivados:false};
+
+function barraPrueba(){
+  var d = el("demo"); if(d) d.classList.toggle("sin-sesion", !V.user);
+}
+function login(user){
+  V.user = user; V.sede = user.sede;
+  V.vista = user.rol==="COCINA" ? "cocina" : (user.rol==="MOZO" ? "salon" : "admin");
+  el("demoWho").textContent = user.nombre+" · "+user.rol+" · "+sedeDe(V.sede).nombre;
+  render();
+}
+function salir(){ V.user=null; el("demoWho").textContent="sin sesión"; render(); }
+
+function render(){
+  var app = el("app");
+  barraPrueba();
+  if(!V.user){ app.innerHTML = vLogin(); enlazarLogin(); return; }
+  if(V.vista==="cocina"){ app.innerHTML = vCocina(); }
+  else if(V.vista==="salon"){ app.innerHTML = vSalon(); }
+  else if(V.vista==="mesa"){ app.innerHTML = vMesa(); }
+  else { app.innerHTML = vAdmin(); }
+  enlazar();
+  guardar();
+}
+
+/* ── login ── */
+function vLogin(){
+  return '<div class="login"><form class="login-card" id="fLogin">'+
+    '<div class="login-logo"><img src="'+LOGO+'" alt="Cecis"></div>'+
+    '<h1>Cecis</h1><div class="sub">Sistema interno</div>'+
+    '<div class="fld"><label>Usuario</label><input id="iUser" placeholder="mozo1" autocomplete="off" autocapitalize="off"></div>'+
+    '<div class="fld"><label>Contraseña</label><input id="iPass" type="password" placeholder="mozo1"></div>'+
+    '<button class="btn" type="submit">Ingresar</button>'+
+    '<div class="err" id="errL"></div>'+
+    '<div class="hint"><b>Usuarios de prueba</b> — la contraseña es igual al usuario<br><br>'+
+    USUARIOS.map(function(u){
+      return '<span class="u" data-u="'+u.user+'"><b>'+u.user+'</b> · '+u.rol.toLowerCase()+
+             ' · '+sedeDe(u.sede).nombre+'</span>';
+    }).join("")+
+    '<br><span class="muted" style="font-size:11.5px">Toca uno para completarlo.</span></div>'+
+    '</form></div>';
+}
+function enlazarLogin(){
+  el("fLogin").addEventListener("submit", async function(e){
+    e.preventDefault();
+    var us = el("iUser").value.trim().toLowerCase(), cl = el("iPass").value;
+    var apiRes = await API.login(us, cl);
+    if(apiRes && apiRes.ok && apiRes.user){
+      login(apiRes.user);
+      return;
+    }
+    var u = USUARIOS.filter(function(x){ return x.user===us; })[0];
+    if(!u || u.clave !== cl){
+      el("errL").textContent = "Usuario o contraseña incorrectos.";
+      el("iPass").value = ""; el("iPass").focus();
+      return;
+    }
+    login(u);
+  });
+  Array.prototype.forEach.call(document.querySelectorAll(".hint .u"), function(s){
+    s.addEventListener("click", function(){
+      el("iUser").value = s.dataset.u; el("iPass").value = s.dataset.u; el("iPass").focus();
+    });
+  });
+}
+
+/* ── cabecera ── */
+function cabecera(extra){
+  var u=V.user, multi = u.multi;
+  return '<div class="top">'+
+    '<div class="marca"><img src="'+LOGO+'" alt=""><div><b>Cecis</b><span>'+esc(u.nombre)+' · '+u.rol+'</span></div></div>'+
+    (multi ? '<div class="sede-sw" id="sedeSw">'+SEDES.map(function(s){
+        return '<button type="button" data-sede="'+s.id+'" aria-pressed="'+(V.sede===s.id)+'">'+esc(s.nombre)+'</button>';
+      }).join("")+'</div>'
+      : '<span class="chip"><i></i>'+esc(sedeDe(V.sede).nombre)+'</span>')+
+    '<span class="sp"></span>'+ (extra||'') +
+    '<button class="btn o sm" id="btnSalir" type="button">Salir</button>'+
+  '</div>';
+}
+
+/* ══════════════════ MOZO · SALÓN ══════════════════ */
+function vSalon(){
+  var sede = sedeDe(V.sede), listos = listosDe(V.sede);
+  var h = cabecera('<span class="chip"><i></i>Jornada abierta</span>');
+  h += '<div class="pg">';
+  h += '<h2 class="tit">Salón · '+esc(sede.nombre)+'</h2>';
+  h += '<p class="sub">Toca una mesa para abrirla o seguir atendiéndola.</p>';
+
+  if(listos.length){
+    h += '<div class="card mt" style="border-left:4px solid var(--verde); background:var(--verde-2)">';
+    h += '<div class="lbl" style="color:var(--verde)">Listos para recoger · '+listos.length+'</div>';
+    h += '<div class="split" style="margin-top:10px">';
+    listos.forEach(function(x){
+      h += '<button class="btn g sm" data-entregar="'+x.it.id+'" type="button">'+
+           esc(destino(x.at))+' · '+x.it.cant+'× '+esc(x.it.nombre)+' — Entregar</button>';
+    });
+    h += '</div></div>';
+  }
+
+  h += '<div class="split mt" style="justify-content:flex-end">'+
+       '<button class="btn d" id="btnLlevar" type="button">+ Pedido para llevar</button></div>';
+
+  sede.zonas.forEach(function(z){
+    var ms = S.mesas.filter(function(m){ return m.sede===V.sede && m.zona===z; });
+    h += '<div class="zona-t">'+esc(z)+'</div><div class="g g-mesas">';
+    ms.forEach(function(m){
+      var at = atencionDeMesa(m.id);
+      var cls="libre", est="Libre", meta="Toca para abrir";
+      if(at){
+        var sp = sinPrecio(at).length, lis = itemsDe(at).filter(function(i){return i.estado==="LISTO";}).length;
+        cls = sp ? "alerta" : "ocupada";
+        est = sp ? "⚠ Sin precio" : "Ocupada";
+        meta = mins(at.abiertaEn)+" min · "+sol(totalAtencion(at));
+        if(lis) meta += "<br>🔔 "+lis+" listo(s)";
+        var mz = usuario(at.mozoId); if(mz) meta += "<br>"+esc(mz.nombre);
+      }
+      h += '<button class="mesa '+cls+'" data-mesa="'+m.id+'" type="button">'+
+           '<div class="num">'+pad(m.num)+'</div><div class="est">'+est+'</div>'+
+           '<div class="meta">'+meta+'</div></button>';
+    });
+    h += '</div>';
+  });
+
+  var llevar = abiertasDe(V.sede).filter(function(a){ return !a.mesaId; });
+  if(llevar.length){
+    h += '<div class="zona-t">Para llevar</div><div class="g g-mesas">';
+    llevar.forEach(function(a){
+      h += '<button class="mesa ocupada" data-at="'+a.id+'" type="button">'+
+        '<div class="num" style="font-size:19px">'+esc(a.nombreRef)+'</div>'+
+        '<div class="est">Para llevar</div><div class="meta">'+mins(a.abiertaEn)+' min · '+sol(totalAtencion(a))+'</div></button>';
+    });
+    h += '</div>';
+  }
+  return h + '</div>';
+}
+
+/* ══════════════════ MOZO · TOMAR PEDIDO ══════════════════ */
+function vMesa(){
+  var at = S.atenciones.filter(function(a){return a.id===V.mesaId;})[0];
+  if(!at) { V.vista="salon"; return vSalon(); }
+  var yaServido = itemsDe(at);
+  var h = cabecera();
+  h += '<div class="pg">';
+  h += '<div class="split" style="justify-content:space-between; align-items:flex-start">';
+  h += '<div><h2 class="tit">'+esc(destino(at))+'</h2>'+
+       '<p class="sub">Abierta '+hora(at.abiertaEn)+' · '+mins(at.abiertaEn)+' min · ronda '+(at.comandas.length+1)+'</p></div>';
+  h += '<button class="btn o sm" id="btnVolver" type="button">← Volver al salón</button></div>';
+
+  h += '<div class="pedido">';
+  /* catálogo */
+  h += '<div><div class="cats">';
+  h += '<button type="button" data-cat="0" aria-pressed="'+(V.cat===0)+'">Todo</button>';
+  S.cats.filter(function(c){ return c.nombre.toLowerCase()!=="parrilla"; }).forEach(function(c){
+    h += '<button type="button" data-cat="'+c.id+'" aria-pressed="'+(V.cat===c.id)+'">'+esc(c.nombre)+'</button>';
+  });
+  h += '</div><div class="g g-prod">';
+  S.productos.filter(function(p){ return p.estado!=="INACTIVO" && (V.cat===0 || p.cat===V.cat); }).forEach(function(p){
+    var b = V.borrador.filter(function(x){return x.pid===p.id;})[0];
+    var q = b?b.cant:0;
+    var ago = p.estado==="AGOTADO";
+    h += '<div class="prod'+(ago?" agotado":"")+'">'+
+      '<div class="im">'+(p.img?'<img src="'+p.img+'" alt="">':'<div class="sin">Sin foto</div>')+
+      (ago?'<div class="sin" style="background:rgba(246,235,216,.85);color:var(--rojo);font-weight:700">Agotado</div>':'')+'</div>'+
+      '<div class="bd"><div class="nm">'+esc(p.nombre)+'</div>'+
+      '<div class="muted" style="font-size:12.5px">'+esc(p.desc)+'</div>'+
+      '<div class="pr">'+sol(p.precio)+'</div>'+
+      '<div class="ct"><button type="button" data-menos="'+p.id+'">−</button><b>'+q+'</b>'+
+      '<button type="button" data-mas="'+p.id+'">+</button></div></div></div>';
+  });
+  h += '</div>';
+  h += '<div class="split mt"><button class="btn o" id="btnFuera" type="button">+ Pedido fuera de carta</button></div>';
+  h += '</div>';
+
+  /* columna lateral: ticket + lo ya servido, juntos */
+  h += '<div class="lateral">';
+  var nB = V.borrador.reduce(function(s,x){return s+x.cant;},0);
+  var tB = V.borrador.reduce(function(s,x){ return s + (x.pid?prod(x.pid).precio*x.cant:0); },0);
+  h += '<div class="ticket'+(V.tkAbierto?'':' plegado')+'" id="tk">';
+  h += '<div class="tk-head" id="tkHead"><span class="ch">▾</span>'+
+       '<span class="n">'+(nB? nB+' ítem(s) en esta ronda' : 'Toca un plato para empezar')+'</span>'+
+       '<span class="t">'+sol(tB)+'</span></div>';
+  h += '<div class="tk-body">';
+  if(!V.borrador.length){ h += '<div class="vacio">Aún no agregas nada.<br>Toca + en los platos.</div>'; }
+  V.borrador.forEach(function(b, idx){
+    var nom = b.pid ? prod(b.pid).nombre : b.libre;
+    var pre = b.pid ? sol(prod(b.pid).precio*b.cant) : '<span style="color:var(--ambar)">a consultar</span>';
+    h += '<div class="tk-row"><span class="q">'+b.cant+'×</span><span class="n">'+esc(nom)+
+      (b.obs?'<em>« '+esc(b.obs)+' »</em>':'')+'</span><span>'+pre+'</span>'+
+      '<button class="x" type="button" data-quitar="'+idx+'">✕</button>'+
+      '<button class="x" type="button" data-nota="'+idx+'" title="Nota para cocina">✎</button></div>';
+  });
+  h += '<div class="tk-tot"><span>Esta ronda</span><span>'+sol(tB)+'</span></div>';
+  h += '<button class="btn lg" id="btnEnviar" style="width:100%; margin-top:12px" '+
+       (V.borrador.length?'':'disabled')+' type="button">Enviar a cocina</button>';
+  if(at.comandas.length){
+    h += '<button class="btn o sm" id="btnRepetir" style="width:100%; margin-top:8px" type="button">Repetir ronda anterior</button>';
+  }
+
+  h += '</div></div>';   // cierra tk-body y ticket
+
+  if(yaServido.length){
+    h += '<div class="mesa-actual"><h3>Ya en la mesa</h3><div class="ma-lista">';
+    at.comandas.forEach(function(c){
+      h += '<div class="lbl" style="margin:10px 0 4px">Ronda '+c.n+' · '+hora(c.creadaEn)+'</div>';
+      c.items.forEach(function(i){
+        h += '<div class="tk-row"><span class="q">'+i.cant+'×</span>'+
+          '<span class="n">'+esc(i.nombre)+(i.obs?'<em>« '+esc(i.obs)+' »</em>':'')+
+          '<em>'+badge(i.estado)+'</em></span>'+
+          '<span>'+(i.precioDef?sol((i.precio||0)*i.cant):'<span style="color:var(--ambar)">—</span>')+'</span>'+
+          (i.estado==="LISTO"?'<button class="x" type="button" data-entregar="'+i.id+'" title="Entregar">✓</button>':'')+
+          (i.estado==="PENDIENTE"?'<button class="x" type="button" data-anular="'+i.id+'" title="Anular">✕</button>':'')+
+          '</div>';
+      });
+    });
+    h += '</div>';   // cierra ma-lista
+    h += '<div class="tk-tot"><span>Total mesa</span><span>'+sol(totalAtencion(at))+'</span></div>';
+    if(sinPrecio(at).length){
+      h += '<div class="aviso" style="margin-top:12px">'+sinPrecio(at).length+' ítem sin precio. Administración debe valorizarlo antes de cobrar.</div>';
+    }
+    h += '<button class="btn d" id="btnCuenta" style="width:100%; margin-top:12px" type="button">Pedir la cuenta</button>';
+    h += '</div>';
+  }
+  h += '</div>';   // cierra lateral
+  h += '</div></div>';
+  return h;
+}
+
+/* ══════════════════ COCINA ══════════════════ */
+function vCocina(){
+  var cola = colaCocina(V.sede);
+  var h = '<div class="kds"><div class="top2">'+
+    '<h2>Cocina · '+esc(sedeDe(V.sede).nombre)+'</h2>'+
+    '<div class="sw" id="kdsSw">'+
+      '<button type="button" data-modo="pedido" aria-pressed="'+(V.kdsModo==="pedido")+'">Por pedido</button>'+
+      '<button type="button" data-modo="producto" aria-pressed="'+(V.kdsModo==="producto")+'">Por producto</button>'+
+    '</div><span class="sp"></span>'+
+    '<span style="font-family:Barlow Condensed,sans-serif; letter-spacing:.14em; text-transform:uppercase; font-size:13px; color:#9C8A76">'+
+      cola.reduce(function(s,g){return s+g.items.filter(function(i){return i.estado==="PENDIENTE";}).length;},0)+' pendientes · '+
+      cola.reduce(function(s,g){return s+g.items.filter(function(i){return i.estado==="EN_PREPARACION";}).length;},0)+' en preparación</span>'+
+    '<button class="btn o sm" id="btnSalir" type="button" style="border-color:#4A3A2B; color:#C9B9A6">Salir</button>'+
+    '</div>';
+
+  if(!cola.length){ return h + '<div class="fin">Cocina al día · no hay pedidos pendientes</div></div>'; }
+
+  if(V.kdsModo==="producto"){
+    var mapa = {};
+    cola.forEach(function(g){ g.items.forEach(function(i){
+      var k = i.nombre;
+      if(!mapa[k]) mapa[k] = {nombre:i.nombre, total:0, filas:[], desde:i.creadoEn};
+      mapa[k].total += i.cant;
+      mapa[k].filas.push({dest:destino(g.at), it:i});
+      mapa[k].desde = Math.min(mapa[k].desde, i.creadoEn);
+    }); });
+    h += '<div class="g g-cocina">';
+    Object.keys(mapa).sort(function(a,b){ return mapa[a].desde-mapa[b].desde; }).forEach(function(k){
+      var g = mapa[k], m = mins(g.desde);
+      h += '<div class="kcard"><div class="hd"><div class="dest">'+esc(g.nombre)+'</div>'+
+        '<div class="min '+D.urgencia(m,14)+'">'+m+" min"+'</div></div>'+
+        '<div class="sub2">'+g.total+' unidades pendientes</div>';
+      g.filas.forEach(function(f){
+        h += '<div class="kitem"><span class="q">'+f.it.cant+'×</span>'+
+          '<span class="n">'+esc(f.dest)+(f.it.obs?'<em>« '+esc(f.it.obs)+' »</em>':'')+'</span>'+
+          '<span>'+badge(f.it.estado)+'</span></div>';
+      });
+      var pend = g.filas.filter(function(f){return f.it.estado==="PENDIENTE";});
+      var prep = g.filas.filter(function(f){return f.it.estado==="EN_PREPARACION";});
+      if(pend.length) h += '<button class="btn kbtn" type="button" data-iniciar-grupo="'+esc(g.nombre)+'">Iniciar los '+pend.length+'</button>';
+      if(prep.length) h += '<button class="btn g kbtn" type="button" data-listo-grupo="'+esc(g.nombre)+'">Marcar listos ('+prep.length+')</button>';
+      h += '</div>';
+    });
+    return h + '</div></div>';
+  }
+
+  h += '<div class="g g-cocina">';
+  cola.forEach(function(g){
+    var m = mins(g.com.creadaEn);
+    var urg = D.urgencia(m, Math.min.apply(null, g.items.map(function(i){return i.minObj||15;})));
+    var enPrep = g.items.some(function(i){return i.estado==="EN_PREPARACION";});
+    h += '<div class="kcard'+(enPrep?" prep":"")+'">'+
+      '<div class="hd"><div class="dest">'+esc(destino(g.at))+'</div>'+
+      '<div class="min '+urg+'">'+m+' min</div></div>'+
+      '<div class="sub2">Ronda '+g.com.n+' · '+hora(g.com.creadaEn)+' · '+esc(usuario(g.com.usuarioId).nombre)+'</div>';
+    g.items.forEach(function(i){
+      h += '<div class="kitem"><span class="q">'+i.cant+'×</span>'+
+        '<span class="n">'+esc(i.nombre)+(i.obs?'<em>⚠ '+esc(i.obs)+'</em>':'')+'</span>'+
+        '<span>'+badge(i.estado)+'</span></div>';
+    });
+    var ids = g.items.map(function(i){return i.id;}).join(",");
+    if(g.items.some(function(i){return i.estado==="PENDIENTE";}))
+      h += '<button class="btn kbtn" type="button" data-iniciar="'+ids+'">Iniciar</button>';
+    if(g.items.some(function(i){return i.estado==="EN_PREPARACION";}))
+      h += '<button class="btn g kbtn" type="button" data-listo="'+ids+'">✓ Listo</button>';
+    h += '</div>';
+  });
+  return h + '</div></div>';
+}
+
+/* ══════════════════ ADMIN / CAJA ══════════════════ */
+function vAdmin(){
+  var esAdmin = true;
+  var tabs = [["dash","Hoy"],["mesas","Mesas"],["cobrar","Por cobrar"],["prod","Productos"],["comp","Comprobantes"]];
+  if(esAdmin) tabs.push(["rep","Reportes"], ["aud","Auditoría"]);
+  var h = cabecera();
+  h += '<div class="tabs">'+tabs.map(function(t){
+      return '<button type="button" data-tab="'+t[0]+'" aria-pressed="'+(V.tab===t[0])+'">'+t[1]+'</button>';
+    }).join("")+'</div><div class="pg">';
+  if(V.tab==="dash") h += tabDash();
+  else if(V.tab==="mesas") h += tabMesas();
+  else if(V.tab==="cobrar") h += tabCobrar();
+  else if(V.tab==="prod") h += tabProd();
+  else if(V.tab==="comp") h += tabComp();
+  else if(V.tab==="rep") h += tabRep();
+  else h += tabAud();
+  return h + '</div>';
+}
+
+function compsDe(sede){ return S.comprobantes.filter(function(c){return c.sede===sede;}); }
+
+function tabDash(){
+  var cps = compsDe(V.sede), vendido = cps.reduce(function(s,c){return s+c.total;},0);
+  var abiertas = abiertasDe(V.sede);
+  var mesasSede = S.mesas.filter(function(m){return m.sede===V.sede;});
+  var ocupadas = abiertas.filter(function(a){return a.mesaId;}).length;
+  var enPrep = 0, listos = 0, sinPre = 0;
+  abiertas.forEach(function(a){
+    itemsDe(a).forEach(function(i){
+      if(i.estado==="EN_PREPARACION") enPrep++;
+      if(i.estado==="LISTO") listos++;
+      if(!i.precioDef && i.estado!=="ANULADO") sinPre++;
+    });
+  });
+  var prods = {};
+  cps.forEach(function(c){ c.lineas.forEach(function(l){ prods[l.nombre]=(prods[l.nombre]||0)+l.cant; }); });
+  abiertas.forEach(function(a){ itemsDe(a).forEach(function(i){ if(i.estado!=="ANULADO") prods[i.nombre]=(prods[i.nombre]||0)+i.cant; }); });
+  var rank = Object.keys(prods).map(function(k){return [k,prods[k]];}).sort(function(a,b){return b[1]-a[1];}).slice(0,6);
+  var max = rank.length?rank[0][1]:1;
+
+  var h = '<h2 class="tit">Jornada de hoy</h2><p class="sub">'+esc(sedeDe(V.sede).nombre)+
+    ' · abierta desde '+hora(S.jornada[V.sede].desde)+' · caja inicial '+sol(S.jornada[V.sede].inicial)+'</p>';
+  h += '<div class="g g-kpi">'+
+    kpi(sol(vendido),"Vendido",true)+ kpi(cps.length,"Comprobantes")+
+    kpi(cps.length?sol(vendido/cps.length):sol(0),"Ticket promedio")+
+    kpi(ocupadas+" / "+mesasSede.length,"Mesas ocupadas")+
+    kpi(enPrep,"En preparación")+ kpi(listos,"Listos sin entregar")+
+    '</div>';
+  if(sinPre){
+    h += '<div class="aviso mt"><b>⚠ '+sinPre+' ítem(s) fuera de carta sin precio.</b> '+
+      'No se puede cerrar esas cuentas hasta valorizarlos. Ve a la pestaña <b>Por cobrar</b>.</div>';
+  }
+  h += '<div class="g g-2 mt2">';
+  h += '<div class="card"><div class="lbl">Más vendidos hoy</div><div style="margin-top:12px">';
+  if(!rank.length) h += '<div class="vacio">Sin ventas todavía.</div>';
+  rank.forEach(function(r){
+    h += '<div style="display:flex; align-items:center; gap:10px; padding:5px 0">'+
+      '<span style="flex:1; font-size:14px">'+esc(r[0])+'</span>'+
+      '<span style="width:120px; height:8px; background:var(--crema-3); border-radius:9px; overflow:hidden">'+
+      '<span style="display:block; height:100%; width:'+Math.round(r[1]/max*100)+'%; background:var(--ladrillo)"></span></span>'+
+      '<b style="width:32px; text-align:right; font-variant-numeric:tabular-nums">'+r[1]+'</b></div>';
+  });
+  h += '</div></div>';
+  h += '<div class="card"><div class="lbl">Cuentas abiertas</div><div style="margin-top:12px">';
+  if(!abiertas.length) h += '<div class="vacio">Ninguna.</div>';
+  abiertas.forEach(function(a){
+    h += '<div style="display:flex; align-items:center; gap:10px; padding:7px 0; border-top:1px solid var(--linea)">'+
+      '<b style="flex:1">'+esc(destino(a))+'</b>'+
+      '<span class="muted" style="font-size:13px">'+mins(a.abiertaEn)+' min</span>'+
+      '<b>'+sol(totalAtencion(a))+'</b></div>';
+  });
+  h += '</div></div></div>';
+  return h;
+}
+function kpi(v,l,acc){
+  return '<div class="card kpi'+(acc?" acc":"")+'"><b>'+v+'</b><div class="lbl">'+l+'</div></div>';
+}
+
+function tabMesas(){
+  var h = '<h2 class="tit">Mesas</h2><p class="sub">El estado se calcula solo: depende de si hay una cuenta abierta.</p>';
+  sedeDe(V.sede).zonas.forEach(function(z){
+    h += '<div class="zona-t">'+esc(z)+'</div><div class="g g-mesas">';
+    S.mesas.filter(function(m){return m.sede===V.sede && m.zona===z;}).forEach(function(m){
+      var at = atencionDeMesa(m.id);
+      h += '<div class="mesa '+(at?"ocupada":"libre")+'" style="cursor:default">'+
+        '<div class="num">'+pad(m.num)+'</div>'+
+        '<div class="est">'+(at?"Ocupada":"Libre")+'</div>'+
+        '<div class="meta">'+(at? mins(at.abiertaEn)+' min · '+sol(totalAtencion(at))+'<br>'+esc(usuario(at.mozoId).nombre) : m.cap+' personas')+'</div></div>';
+    });
+    h += '</div>';
+  });
+  return h;
+}
+
+function tabCobrar(){
+  var abiertas = abiertasDe(V.sede);
+  var h = '<h2 class="tit">Cuentas por cobrar</h2><p class="sub">'+abiertas.length+' cuenta(s) abierta(s) en '+esc(sedeDe(V.sede).nombre)+'.</p>';
+  if(!abiertas.length) return h + '<div class="card"><div class="vacio">No hay cuentas abiertas.</div></div>';
+  h += '<div class="tw"><table><thead><tr><th>Destino</th><th>Mozo</th><th>Abierta</th><th>Ítems</th>'+
+       '<th class="num">Total</th><th>Estado</th><th></th></tr></thead><tbody>';
+  abiertas.forEach(function(a){
+    var sp = sinPrecio(a), se = sinEntregar(a);
+    h += '<tr><td><b>'+esc(destino(a))+'</b></td><td>'+esc(usuario(a.mozoId).nombre)+'</td>'+
+      '<td>'+hora(a.abiertaEn)+' · '+mins(a.abiertaEn)+' min</td>'+
+      '<td>'+itemsDe(a).length+'</td><td class="num"><b>'+sol(totalAtencion(a))+'</b></td>'+
+      '<td>'+(sp.length? '<span class="badge b-pend">'+sp.length+' sin precio</span>'
+            : se.length? '<span class="badge b-prep">'+se.length+' sin entregar</span>'
+            : '<span class="badge b-listo">Lista para cobrar</span>')+'</td>'+
+      '<td style="text-align:right; white-space:nowrap">'+
+        (sp.length? '<button class="btn sm" type="button" data-precios="'+a.id+'">Poner precio</button>'
+                  : '<button class="btn g sm" type="button" data-cobrar="'+a.id+'">Cobrar</button>')+
+      '</td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+
+function catNombre(id){ var c=S.cats.filter(function(x){return x.id===id;})[0]; return c?c.nombre:"—"; }
+function vecesVendido(pid){
+  var n=0;
+  S.atenciones.forEach(function(a){ itemsDe(a).forEach(function(i){
+    if(i.productoId===pid && i.estado!=="ANULADO") n += i.cant; }); });
+  return n;
+}
+function tabProd(){
+  var q = (V.qProd||"").trim().toLowerCase();
+  var lista = S.productos.filter(function(p){
+    if(!V.verArchivados && p.estado==="INACTIVO") return false;
+    if(q && (p.nombre+" "+p.desc+" "+catNombre(p.cat)).toLowerCase().indexOf(q)<0) return false;
+    return true;
+  });
+  var archivados = S.productos.filter(function(p){return p.estado==="INACTIVO";}).length;
+  var h = '<div class="split" style="justify-content:space-between; align-items:flex-start">'+
+    '<div><h2 class="tit">Productos</h2>'+
+    '<p class="sub">La carta pública y la tablet del mozo salen de aquí.</p></div>'+
+    '<button class="btn" type="button" id="btnNuevoProd">+ Nuevo producto</button></div>';
+  h += '<div class="card" style="margin-bottom:16px"><div class="filtros">'+
+    '<div style="flex:2; min-width:220px"><label>Buscar producto</label>'+
+      '<input type="search" id="qProd" value="'+esc(V.qProd||"")+'" placeholder="Nombre, descripción o categoría"></div>'+
+    '<div style="justify-content:flex-end"><label>&nbsp;</label>'+
+      '<button class="btn o" type="button" id="btnArch">'+
+      (V.verArchivados?"Ocultar archivados":"Ver archivados ("+archivados+")")+'</button></div>'+
+    '</div></div>';
+  h += '<div class="tw"><table><thead><tr><th>Producto</th><th>Categoría</th><th class="num">Precio</th>'+
+       '<th>Estación</th><th class="num">Vendidos</th><th>Estado</th><th></th></tr></thead><tbody>';
+  if(!lista.length) h += '<tr><td colspan="7"><div class="vacio">Ningún producto coincide.</div></td></tr>';
+  lista.forEach(function(p){
+    var v = vecesVendido(p.id);
+    h += '<tr><td><b>'+esc(p.nombre)+'</b><br><span class="muted" style="font-size:12.5px">'+esc(p.desc||"")+'</span></td>'+
+      '<td>'+esc(catNombre(p.cat))+'</td>'+
+      '<td class="num"><b>'+sol(p.precio)+'</b></td><td>'+p.est+'</td>'+
+      '<td class="num">'+v+'</td>'+
+      '<td>'+(p.estado==="ACTIVO"?'<span class="badge b-listo">Activo</span>'
+            : p.estado==="AGOTADO"?'<span class="badge b-pend">Agotado</span>'
+            : '<span class="badge b-entr">Archivado</span>')+'</td>'+
+      '<td style="text-align:right; white-space:nowrap">'+
+        '<button class="btn o sm" type="button" data-edit-prod="'+p.id+'">Editar</button> '+
+        (p.estado==="INACTIVO"
+          ? '<button class="btn o sm" type="button" data-restaurar="'+p.id+'">Restaurar</button>'
+          : '<button class="btn o sm" type="button" data-agotar="'+p.id+'">'+(p.estado==="ACTIVO"?"Agotar":"Reactivar")+'</button>')+
+        ' <button class="btn o sm" type="button" data-borrar-prod="'+p.id+'" style="color:var(--rojo); border-color:#E0BCB6">Eliminar</button>'+
+      '</td></tr>';
+  });
+  h += '</tbody></table></div>';
+  h += '<div class="aviso mt"><b>Sobre eliminar:</b> si el producto nunca se vendió, se borra de verdad. '+
+    'Si ya tiene ventas, se <b>archiva</b>: desaparece de la carta y de la tablet, pero las boletas viejas '+
+    'siguen mostrándolo. Borrarlo de verdad rompería el historial de ventas.</div>';
+  return h;
+}
+
+function tabComp(){
+  var todos = compsDe(V.sede);
+  var cps = filtrar(todos).slice().reverse();
+  var suma = cps.reduce(function(s,c){return s+c.total;},0);
+  var h = '<h2 class="tit">Comprobantes</h2>'+
+    '<p class="sub">Historial completo de '+esc(sedeDe(V.sede).nombre)+' · '+todos.length+' emitido(s) en total.</p>';
+  h += barraFiltros();
+  h += '<div class="split" style="justify-content:space-between; margin-bottom:12px">'+
+    '<span class="lbl">'+cps.length+' resultado(s)</span>'+
+    '<span class="lbl">Suma del filtro: <b style="color:var(--ladrillo); font-size:14px">'+sol(suma)+'</b></span></div>';
+  if(!cps.length) return h + '<div class="card"><div class="vacio">Ninguna venta coincide con esa búsqueda.</div></div>';
+  h += '<div class="tw"><table><thead><tr><th>Número</th><th>Fecha</th><th>Hora</th><th>Tipo</th><th>Atención</th>'+
+       '<th>Cliente</th><th>Pago</th><th class="num">Total</th><th></th></tr></thead><tbody>';
+  cps.forEach(function(c){
+    var at = S.atenciones.filter(function(a){return a.id===c.atencionId;})[0];
+    h += '<tr><td><b>'+c.serie+'-'+String(c.numero).padStart(6,"0")+'</b></td>'+
+      '<td>'+fechaCorta(c.emitidoEn)+'</td><td>'+hora(c.emitidoEn)+'</td><td>'+c.tipo.replace("_"," ")+'</td>'+
+      '<td>'+(at?esc(destino(at)):'<span class="muted">—</span>')+'</td>'+
+      '<td>'+(c.cliente? esc(c.cliente.nombre) : '<span class="muted">Sin datos</span>')+'</td>'+
+      '<td>'+c.pagos.map(function(p){return esc(p.metodo);}).join(" + ")+'</td>'+
+      '<td class="num"><b>'+sol(c.total)+'</b></td>'+
+      '<td style="text-align:right"><button class="btn o sm" type="button" data-ver-comp="'+c.id+'">Ver</button></td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+
+function tabRep(){
+  var cps = filtrar(compsDe(V.sede));
+  var porMetodo = {}, porMozo = {}, prods = {};
+  cps.forEach(function(c){
+    c.pagos.forEach(function(p){ porMetodo[p.metodo]=(porMetodo[p.metodo]||0)+p.monto; });
+    c.lineas.forEach(function(l){
+      if(!prods[l.nombre]) prods[l.nombre]={cant:0, imp:0};
+      prods[l.nombre].cant += l.cant; prods[l.nombre].imp += l.importe;
+    });
+    var at = S.atenciones.filter(function(a){return a.id===c.atencionId;})[0];
+    if(at){ var mz=usuario(at.mozoId); if(mz){ if(!porMozo[mz.nombre]) porMozo[mz.nombre]={n:0, imp:0};
+      porMozo[mz.nombre].n++; porMozo[mz.nombre].imp += c.total; } }
+  });
+  var total = D.redondear(cps.reduce(function(s,c){return s+c.total;},0));
+  var base = D.desglosarIGV(total).base;
+  var f = V.filtros;
+  var per = (f.desde||f.hasta) ? ((f.desde?fechaCorta(new Date(f.desde+"T12:00").getTime()):"inicio")+" al "+
+             (f.hasta?fechaCorta(new Date(f.hasta+"T12:00").getTime()):"hoy")) : "todo el historial";
+  var h = '<h2 class="tit">Reportes</h2><p class="sub">'+esc(sedeDe(V.sede).nombre)+' · '+per+'</p>';
+  h += barraFiltros();
+  h += '<div class="g g-kpi">'+kpi(sol(total),"Total vendido",true)+kpi(sol(base),"Base imponible")+
+       kpi(sol(total-base),"IGV 18 %")+kpi(cps.length,"Comprobantes")+'</div>';
+  h += '<div class="g g-2 mt2">';
+  h += '<div class="card"><div class="lbl">Por método de pago</div><div class="mt">';
+  Object.keys(porMetodo).forEach(function(k){
+    h += '<div style="display:flex; justify-content:space-between; padding:6px 0; border-top:1px solid var(--linea)">'+
+      '<span>'+esc(k)+'</span><b>'+sol(porMetodo[k])+'</b></div>';
+  });
+  if(!Object.keys(porMetodo).length) h += '<div class="vacio">Sin datos.</div>';
+  h += '</div></div>';
+  h += '<div class="card"><div class="lbl">Atención por mozo</div><div class="mt">';
+  Object.keys(porMozo).forEach(function(k){
+    h += '<div style="display:flex; justify-content:space-between; padding:6px 0; border-top:1px solid var(--linea)">'+
+      '<span>'+esc(k)+' <span class="muted">· '+porMozo[k].n+' cuentas</span></span><b>'+sol(porMozo[k].imp)+'</b></div>';
+  });
+  if(!Object.keys(porMozo).length) h += '<div class="vacio">Sin datos.</div>';
+  h += '</div></div></div>';
+  h += '<div class="mt2 lbl">Ranking de productos</div>';
+  h += '<div class="tw" style="margin-top:8px"><table><thead><tr><th>Producto</th><th class="num">Unidades</th>'+
+       '<th class="num">Importe</th><th class="num">% del total</th></tr></thead><tbody>';
+  Object.keys(prods).sort(function(a,b){return prods[b].imp-prods[a].imp;}).forEach(function(k){
+    h += '<tr><td>'+esc(k)+'</td><td class="num">'+prods[k].cant+'</td><td class="num">'+sol(prods[k].imp)+'</td>'+
+      '<td class="num">'+(total?Math.round(prods[k].imp/total*100):0)+' %</td></tr>';
+  });
+  h += '</tbody></table></div>';
+  h += '<div class="split mt"><button class="btn o" type="button" onclick="window.print()">Imprimir reporte</button></div>';
+  return h;
+}
+
+function tabAud(){
+  var h = '<h2 class="tit">Auditoría</h2><p class="sub">Toda acción sensible queda registrada con usuario y hora.</p>';
+  if(!S.auditoria.length) return h+'<div class="card"><div class="vacio">Sin movimientos todavía. Anula un ítem o cambia un precio para verlo aquí.</div></div>';
+  h += '<div class="tw"><table><thead><tr><th>Hora</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>';
+  S.auditoria.slice().reverse().forEach(function(a){
+    h += '<tr><td>'+hora(a.cuando)+'</td><td>'+esc(a.usuario)+'</td><td><b>'+esc(a.accion)+'</b></td><td>'+esc(a.detalle)+'</td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+
+/* ══════════════════ MODALES ══════════════════ */
+function cerrarModal(){ el("modal").innerHTML=""; }
+function abrirModal(titulo, cuerpo, pie, ancho){
+  el("modal").innerHTML = '<div class="ov" id="ov"><div class="modal'+(ancho?" wide":"")+'">'+
+    '<div class="mh"><h3>'+esc(titulo)+'</h3><button type="button" id="mX">✕</button></div>'+
+    '<div class="mb">'+cuerpo+'</div>'+(pie?'<div class="mf">'+pie+'</div>':'')+'</div></div>';
+  el("mX").addEventListener("click", cerrarModal);
+  el("ov").addEventListener("click", function(e){ if(e.target.id==="ov") cerrarModal(); });
+}
+
+function modalFueraCarta(){
+  abrirModal("Pedido fuera de carta",
+    '<div class="aviso">El mozo no pone precio. Caja lo valoriza y la cocina puede empezar igual.</div>'+
+    '<div class="f-row"><label>¿Qué pidió el cliente?</label>'+
+    '<input id="fcTxt" placeholder="Ej. Rachi con mollejitas" autocomplete="off"></div>'+
+    '<div class="f-row"><label>Cantidad</label><input id="fcCant" type="number" value="1" min="1" max="20"></div>'+
+    '<div class="f-row"><label>Nota para cocina (opcional)</label><input id="fcObs" autocomplete="off"></div>',
+    '<button class="btn o" type="button" id="fcNo">Cancelar</button>'+
+    '<button class="btn" type="button" id="fcOk">Agregar a la ronda</button>');
+  el("fcNo").addEventListener("click", cerrarModal);
+  el("fcOk").addEventListener("click", function(){
+    var t = el("fcTxt").value.trim();
+    if(!t){ el("fcTxt").focus(); return; }
+    V.borrador.push({pid:null, libre:t, cant:+el("fcCant").value||1, obs:el("fcObs").value.trim()||null});
+    cerrarModal(); render();
+  });
+}
+
+function modalNota(idx){
+  var b = V.borrador[idx];
+  abrirModal("Nota para cocina",
+    '<div class="f-row"><label>'+esc(b.pid?prod(b.pid).nombre:b.libre)+'</label>'+
+    '<input id="ntTxt" value="'+esc(b.obs||"")+'" placeholder="Ej. uno sin mucha sal" autocomplete="off"></div>',
+    '<button class="btn o" type="button" id="ntNo">Cancelar</button>'+
+    '<button class="btn" type="button" id="ntOk">Guardar</button>');
+  el("ntNo").addEventListener("click", cerrarModal);
+  el("ntOk").addEventListener("click", function(){
+    b.obs = el("ntTxt").value.trim()||null; cerrarModal(); render();
+  });
+}
+
+function modalLlevar(){
+  abrirModal("Pedido para llevar",
+    '<div class="f-row"><label>Nombre de quien recoge</label>'+
+    '<input id="llNom" placeholder="Ej. José" autocomplete="off"></div>'+
+    '<div class="aviso">Se usa para llamarlo cuando esté listo.</div>',
+    '<button class="btn o" type="button" id="llNo">Cancelar</button>'+
+    '<button class="btn" type="button" id="llOk">Abrir pedido</button>');
+  el("llNo").addEventListener("click", cerrarModal);
+  el("llOk").addEventListener("click", function(){
+    var n = el("llNom").value.trim();
+    if(!n){ el("llNom").focus(); return; }
+    var at = abrirAtencion(null, V.user.id, null, Date.now(), n);
+    at.sede = V.sede;
+    API.abrirAtencion(null, V.user.id, null, n, V.sede);
+    cerrarModal(); V.mesaId = at.id; V.borrador=[]; V.vista="mesa"; render();
+  });
+}
+
+function modalPrecios(atId){
+  var at = S.atenciones.filter(function(a){return a.id===atId;})[0];
+  var pend = sinPrecio(at);
+  var c = '<div class="aviso">Estos ítems los pidió el cliente fuera de carta. Ponles precio para poder cobrar.</div>';
+  pend.forEach(function(i){
+    c += '<div class="f-row"><label>'+esc(destino(at))+' · '+i.cant+'× '+esc(i.nombre)+
+      (i.obs?' <span class="muted">« '+esc(i.obs)+' »</span>':'')+'</label>'+
+      '<input type="number" min="1" step="0.5" placeholder="Precio unitario en soles" data-pi="'+i.id+'"></div>';
+  });
+  abrirModal("Poner precio", c,
+    '<button class="btn o" type="button" id="pcNo">Cancelar</button>'+
+    '<button class="btn" type="button" id="pcOk">Guardar precios</button>');
+  el("pcNo").addEventListener("click", cerrarModal);
+  el("pcOk").addEventListener("click", function(){
+    var faltan = false;
+    var preciosArr = [];
+    Array.prototype.forEach.call(document.querySelectorAll("[data-pi]"), function(inp){
+      var v = parseFloat(inp.value);
+      if(!(v>0)){ faltan = true; inp.style.borderColor="var(--rojo)"; return; }
+      var it = pend.filter(function(x){return x.id===+inp.dataset.pi;})[0];
+      it.precio = v; it.precioDef = true;
+      preciosArr.push({ id: it.id, precio: v });
+      auditar("Precio asignado", it.nombre+" → "+sol(v)+" ("+destino(at)+")");
+    });
+    if(faltan) return;
+    API.asignarPrecios(preciosArr, V.user ? V.user.nombre : "Sistema");
+    cerrarModal(); toast("Precios guardados","La cuenta ya se puede cobrar."); render();
+  });
+}
+
+function modalCobrar(atId){
+  var at = S.atenciones.filter(function(a){return a.id===atId;})[0];
+  var se = sinEntregar(at);
+  var total = totalAtencion(at);
+  var c = '';
+  if(se.length) c += '<div class="aviso rojo"><b>Ojo:</b> '+se.length+' ítem(s) todavía no se entregan. '+
+    'Puedes cobrar igual, pero revisa con el mozo.</div>';
+  c += '<div class="f-row"><label>Tipo de comprobante</label><div class="radio">'+
+    '<label><input type="radio" name="tc" value="BOLETA" checked> Boleta</label>'+
+    '<label><input type="radio" name="tc" value="FACTURA"> Factura</label>'+
+    '<label><input type="radio" name="tc" value="NOTA_INTERNA"> Nota interna</label></div></div>';
+  c += '<div class="f-row"><label>Datos del cliente (opcional)</label><div class="radio">'+
+    '<label><input type="radio" name="dc" value="no" checked> Sin datos</label>'+
+    '<label><input type="radio" name="dc" value="si"> Con nombre y documento</label></div></div>';
+  c += '<div id="boxCli" style="display:none">'+
+    '<div class="f-row"><label>Nombre o razón social</label><input id="cliNom" autocomplete="off"></div>'+
+    '<div class="f-row"><label>Documento</label><div class="split">'+
+    '<select id="cliTipo" style="width:110px"><option>DNI</option><option>RUC</option><option>CE</option></select>'+
+    '<input id="cliNum" style="flex:1" autocomplete="off" placeholder="Número"></div></div></div>';
+  c += '<div class="f-row"><label>Método de pago</label><select id="pgMetodo">'+
+    METODOS.map(function(m){return '<option>'+m+'</option>';}).join("")+'</select></div>';
+  c += '<div class="f-row"><label>Monto recibido</label><input id="pgMonto" type="number" step="0.5" value="'+total+'"></div>';
+  c += '<div class="card" style="background:var(--crema-2)"><div class="split" style="justify-content:space-between">'+
+    '<span class="lbl">Total a cobrar</span><b style="font-family:Alfa Slab One,serif; font-size:24px">'+sol(total)+'</b></div>'+
+    '<div class="muted" style="font-size:12.5px; margin-top:6px">Incluye IGV. La boleta no lo desglosa.</div></div>';
+  abrirModal("Cobrar · "+destino(at), c,
+    '<button class="btn o" type="button" id="cbNo">Cancelar</button>'+
+    '<button class="btn g" type="button" id="cbOk">Emitir y cobrar</button>');
+  el("cbNo").addEventListener("click", cerrarModal);
+  Array.prototype.forEach.call(document.getElementsByName("dc"), function(r){
+    r.addEventListener("change", function(){ el("boxCli").style.display = r.value==="si"&&r.checked ? "block":"none"; });
+  });
+  Array.prototype.forEach.call(document.getElementsByName("tc"), function(r){
+    r.addEventListener("change", function(){
+      if(r.value==="FACTURA" && r.checked){
+        document.querySelector('[name=dc][value=si]').checked = true;
+        el("boxCli").style.display="block"; el("cliTipo").value="RUC";
+      }
+    });
+  });
+  el("cbOk").addEventListener("click", function(){
+    var tipo = document.querySelector("[name=tc]:checked").value;
+    var conD = document.querySelector("[name=dc]:checked").value==="si";
+    var cli = null;
+    if(conD){
+      var n = el("cliNom").value.trim(), num = el("cliNum").value.trim();
+      if(!n || !num){ toast("Faltan datos","Con documento, el nombre también es obligatorio.",true); return; }
+      cli = {nombre:n, tipo:el("cliTipo").value, num:num};
+    }
+    if(tipo==="FACTURA" && (!cli || cli.tipo!=="RUC")){
+      toast("Factura sin RUC","Una factura exige RUC del cliente.",true); return;
+    }
+    var monto = parseFloat(el("pgMonto").value)||total;
+    var pagos = [{metodo:el("pgMetodo").value, monto:Math.min(monto,total)}];
+    var cp = emitirComprobante(at, tipo, cli, pagos);
+    API.emitirComprobante(at.id, tipo, cli, pagos, V.user ? V.user.id : 1);
+    auditar("Comprobante emitido", cp.serie+"-"+String(cp.numero).padStart(6,"0")+" · "+sol(cp.total));
+    cerrarModal();
+    toast("Cobrado", destino(at)+" · "+sol(total)+" · la mesa quedó libre");
+    modalComprobante(cp.id);
+    render();
+  });
+}
+
+function modalComprobante(cpId){
+  var c = S.comprobantes.filter(function(x){return x.id===cpId;})[0];
+  var at = S.atenciones.filter(function(a){return a.id===c.atencionId;})[0];
+  var t = '<div class="tick"><div class="c"><b>Anticuchería Cecis</b>'+
+    esc(sedeDe(c.sede).dir)+'<br>Desde 1949</div><hr>'+
+    '<div class="l"><span>'+c.tipo.replace("_"," ")+'</span><b>'+c.serie+'-'+String(c.numero).padStart(6,"0")+'</b></div>'+
+    '<div class="l"><span>Fecha</span><span>'+new Date(c.emitidoEn).toLocaleDateString("es-PE")+' '+hora(c.emitidoEn)+'</span></div>'+
+    '<div class="l"><span>Atención</span><span>'+esc(at?destino(at):"—")+'</span></div>'+
+    (c.cliente? '<div class="l"><span>Cliente</span><span>'+esc(c.cliente.nombre)+'</span></div>'+
+                '<div class="l"><span>'+c.cliente.tipo+'</span><span>'+esc(c.cliente.num)+'</span></div>' : '')+
+    '<hr>';
+  c.lineas.forEach(function(l){
+    t += '<div class="l"><span>'+l.cant+'× '+esc(l.nombre)+'</span><span>'+sol(l.importe)+'</span></div>';
+  });
+  t += '<hr><div class="l tot"><span>Total</span><span>'+sol(c.total)+'</span></div>';
+  c.pagos.forEach(function(p){ t += '<div class="l"><span>'+esc(p.metodo)+'</span><span>'+sol(p.monto)+'</span></div>'; });
+  t += '<div class="fin">Comprobante interno · no válido ante SUNAT<br>¡Gracias por su visita!</div></div>';
+  abrirModal("Comprobante", t,
+    '<button class="btn o" type="button" id="cpX">Cerrar</button>'+
+    '<button class="btn" type="button" onclick="window.print()">Imprimir</button>');
+  el("cpX").addEventListener("click", cerrarModal);
+}
+
+function modalProducto(pid){
+  var p = pid ? prod(pid) : null;
+  var nuevo = !p;
+  var c = '';
+  if(!nuevo && vecesVendido(p.id)){
+    c += '<div class="aviso">Este producto ya se vendió '+vecesVendido(p.id)+' vez(ces). '+
+      'Cambiar el nombre o el precio no afecta las boletas ya emitidas.</div>';
+  }
+  c += '<div class="f-row"><label>Nombre</label><input id="pNom" value="'+esc(p?p.nombre:"")+'" placeholder="Ej. Anticucho de pollo"></div>';
+  c += '<div class="f-row"><label>Descripción corta</label><input id="pDesc" value="'+esc(p?(p.desc||""):"")+'" placeholder="Ej. Incluye papas"></div>';
+  c += '<div class="f-row"><label>Categoría</label><select id="pCat">'+
+    S.cats.map(function(x){ return '<option value="'+x.id+'"'+(p&&p.cat===x.id?" selected":"")+'>'+esc(x.nombre)+'</option>'; }).join("")+
+    '<option value="nueva">+ Nueva categoría…</option></select></div>';
+  c += '<div class="f-row" id="rowCatNueva" style="display:none"><label>Nombre de la categoría nueva</label>'+
+       '<input id="pCatNueva" placeholder="Ej. Postres"></div>';
+  c += '<div class="f-row"><label>Precio en soles</label><input id="pPrecio" type="number" step="0.5" min="0" value="'+(p?p.precio:"")+'" placeholder="Déjalo vacío si aún no lo definen"></div>';
+  c += '<div class="f-row"><label>¿Dónde se prepara?</label><div class="radio">'+
+    '<label><input type="radio" name="pEst" value="PARRILLA"'+((!p||p.est==="PARRILLA")?" checked":"")+'> Parrilla</label>'+
+    '<label><input type="radio" name="pEst" value="COCINA"'+((p&&p.est==="COCINA")?" checked":"")+'> Cocina</label>'+
+    '<label><input type="radio" name="pEst" value="BARRA"'+((p&&p.est==="BARRA")?" checked":"")+'> Barra (no pasa por cocina)</label>'+
+    '</div></div>';
+  c += '<div class="f-row"><label>Tiempo objetivo en minutos</label><input id="pMin" type="number" min="1" max="90" value="'+(p?p.min:14)+'"></div>';
+  c += '<div class="aviso" style="background:var(--verde-2); border-color:#B7E0CD; color:#0B5C42">'+
+    'Sin precio, el producto se guarda como <b>archivado</b> y no se puede vender hasta que le pongas uno.</div>';
+  abrirModal(nuevo?"Nuevo producto":"Editar producto", c,
+    '<button class="btn o" type="button" id="prNo">Cancelar</button>'+
+    '<button class="btn" type="button" id="prOk">'+(nuevo?"Crear producto":"Guardar cambios")+'</button>');
+  el("prNo").addEventListener("click", cerrarModal);
+  el("pCat").addEventListener("change", function(){
+    el("rowCatNueva").style.display = this.value==="nueva" ? "block" : "none";
+  });
+  el("prOk").addEventListener("click", function(){
+    var nom = el("pNom").value.trim();
+    if(!nom){ el("pNom").focus(); toast("Falta el nombre","Todo producto necesita un nombre.",true); return; }
+    var catSel = el("pCat").value, catId;
+    if(catSel==="nueva"){
+      var cn = el("pCatNueva").value.trim();
+      if(!cn){ el("pCatNueva").focus(); return; }
+      catId = Math.max.apply(null, S.cats.map(function(x){return x.id;}))+1;
+      S.cats.push({id:catId, nombre:cn});
+      auditar("Categoría creada", cn);
+    } else catId = +catSel;
+    var precioTxt = el("pPrecio").value.trim();
+    var precio = precioTxt==="" ? null : parseFloat(precioTxt);
+    if(precio!==null && !(precio>0)){ toast("Precio inválido","Debe ser mayor que cero.",true); return; }
+    var est = document.querySelector("[name=pEst]:checked").value;
+    var min = parseInt(el("pMin").value,10)||14;
+    if(nuevo){
+      var id = Math.max.apply(null, S.productos.map(function(x){return x.id;}))+1;
+      var newP = {id:id, cat:catId, nombre:nom, desc:el("pDesc").value.trim(),
+        precio:precio, est:est, min:min, estado: D.estadoSegunPrecio(precio, "ACTIVO")};
+      S.productos.push(newP);
+      API.guardarProducto(newP);
+      auditar("Producto creado", nom+(precio===null?" (sin precio, archivado)":" · "+sol(precio)));
+      toast("Producto creado", nom + (precio===null?" · queda archivado hasta que tenga precio":""));
+    } else {
+      var antes = p.nombre+" · "+(p.precio===null?"sin precio":sol(p.precio));
+      p.nombre = nom; p.desc = el("pDesc").value.trim(); p.cat = catId;
+      p.precio = precio; p.est = est; p.min = min;
+      if(precio===null && p.estado!=="INACTIVO") p.estado = "INACTIVO";
+      p.estado = D.estadoSegunPrecio(precio, p.estado);
+      API.guardarProducto(p);
+      auditar("Producto editado", antes+" → "+nom+" · "+(precio===null?"sin precio":sol(precio)));
+      toast("Guardado", nom);
+    }
+    cerrarModal(); render();
+  });
+}
+
+function borrarProducto(pid){
+  var p = prod(pid), v = vecesVendido(pid);
+  if(D.accionAlEliminar(v) === "ARCHIVAR"){
+    if(!confirm("«"+p.nombre+"» ya se vendió "+v+" vez(ces).\n\nNo se puede borrar sin romper las boletas antiguas, "+
+      "pero se puede ARCHIVAR: desaparece de la carta y de la tablet del mozo.\n\n¿Archivarlo?")) return;
+    p.estado = "INACTIVO";
+    API.eliminarProducto(pid);
+    auditar("Producto archivado", p.nombre+" ("+v+" vendidos, no se puede borrar)");
+    toast("Archivado", p.nombre+" ya no aparece en la carta");
+  } else {
+    if(!confirm("¿Eliminar «"+p.nombre+"» de forma definitiva?\n\nNunca se ha vendido, así que se puede borrar sin romper nada.")) return;
+    S.productos = S.productos.filter(function(x){return x.id!==pid;});
+    API.eliminarProducto(pid);
+    auditar("Producto eliminado", p.nombre+" (nunca se vendió)");
+    toast("Eliminado", p.nombre, true);
+  }
+  render();
+}
+
+function modalPrecioProd(pid){
+  var p = prod(pid);
+  abrirModal("Cambiar precio · "+p.nombre,
+    '<div class="aviso">Las ventas ya hechas conservan su precio. Solo cambia de aquí en adelante.</div>'+
+    '<div class="f-row"><label>Precio actual</label><input value="'+p.precio+'" disabled></div>'+
+    '<div class="f-row"><label>Precio nuevo</label><input id="ppNuevo" type="number" step="0.5" min="1" value="'+p.precio+'"></div>',
+    '<button class="btn o" type="button" id="ppNo">Cancelar</button>'+
+    '<button class="btn" type="button" id="ppOk">Guardar</button>');
+  el("ppNo").addEventListener("click", cerrarModal);
+  el("ppOk").addEventListener("click", function(){
+    var v = parseFloat(el("ppNuevo").value);
+    if(!(v>0)) return;
+    auditar("Precio cambiado", p.nombre+": "+sol(p.precio)+" → "+sol(v));
+    p.precio = v;
+    API.guardarProducto(p);
+    cerrarModal(); toast("Precio actualizado", p.nombre+" ahora "+sol(v)); render();
+  });
+}
+
+/* ══════════════════ EVENTOS ══════════════════ */
+function enlazar(){
+  var app = el("app");
+  var s = el("btnSalir"); if(s) s.addEventListener("click", salir);
+  var sw = el("sedeSw");
+  if(sw) sw.addEventListener("click", function(e){
+    var b = e.target.closest("button"); if(!b) return;
+    V.sede = +b.dataset.sede; V.mesaId=null; V.borrador=[]; if(V.vista==="mesa") V.vista="salon";
+    render();
+  });
+  var k = el("kdsSw");
+  if(k) k.addEventListener("click", function(e){
+    var b = e.target.closest("button"); if(!b) return; V.kdsModo = b.dataset.modo; render();
+  });
+  var bl = el("btnLlevar"); if(bl) bl.addEventListener("click", modalLlevar);
+  var bv = el("btnVolver"); if(bv) bv.addEventListener("click", function(){ V.vista="salon"; V.borrador=[]; render(); });
+  var bf = el("btnFuera"); if(bf) bf.addEventListener("click", modalFueraCarta);
+  var th = el("tkHead");
+  if(th) th.addEventListener("click", function(){ V.tkAbierto = !V.tkAbierto; el("tk").classList.toggle("plegado", !V.tkAbierto); });
+  ["fDesde","fHasta","fQ","fMetodo"].forEach(function(id){
+    var e2 = el(id); if(!e2) return;
+    e2.addEventListener("change", function(){ leerFiltros(); render(); });
+    if(id==="fQ") e2.addEventListener("input", function(){ leerFiltros(); render(); });
+  });
+  var bn = el("btnNuevoProd"); if(bn) bn.addEventListener("click", function(){ modalProducto(null); });
+  var ba = el("btnArch"); if(ba) ba.addEventListener("click", function(){ V.verArchivados=!V.verArchivados; render(); });
+  var qp = el("qProd");
+  if(qp) qp.addEventListener("input", function(){ V.qProd = qp.value; var pos=qp.selectionStart; render();
+    var n=el("qProd"); if(n){ n.focus(); try{n.setSelectionRange(pos,pos);}catch(e){} } });
+  var fl = el("fLimpiar");
+  if(fl) fl.addEventListener("click", function(){ V.filtros={desde:"",hasta:"",q:"",metodo:""}; render(); });
+  ["r7","r30","rHoy"].forEach(function(id){
+    var e3 = el(id); if(e3) e3.addEventListener("click", function(){ rangoRapido(id); render(); });
+  });
+
+  app.addEventListener("click", onClick);
+}
+
+function onClick(e){
+  var t = e.target.closest("[data-mesa],[data-at],[data-cat],[data-mas],[data-menos],[data-quitar],[data-nota],"+
+    "[data-tab],[data-iniciar],[data-listo],[data-iniciar-grupo],[data-listo-grupo],[data-entregar],[data-anular],"+
+    "[data-precios],[data-cobrar],[data-ver-comp],[data-precio-prod],[data-agotar],"+
+    "[data-edit-prod],[data-borrar-prod],[data-restaurar]");
+  if(!t) {
+    if(e.target.id==="btnEnviar") return enviar();
+    if(e.target.id==="btnRepetir") return repetir();
+    if(e.target.id==="btnCuenta") return pedirCuenta();
+    return;
+  }
+  var d = t.dataset;
+
+  if(d.mesa!==undefined){
+    var mid = +d.mesa, at = atencionDeMesa(mid);
+    if(!at){
+      var m = S.mesas.filter(function(x){return x.id===mid;})[0];
+      at = abrirAtencion(mid, V.user.id, m.cap);
+      API.abrirAtencion(mid, V.user.id, m.cap, null, V.sede);
+      toast("Mesa abierta", destino(at));
+    }
+    V.mesaId = at.id; V.borrador = []; V.tkAbierto=false; V.vista="mesa"; return render();
+  }
+  if(d.at!==undefined){ V.mesaId = +d.at; V.borrador=[]; V.vista="mesa"; return render(); }
+  if(d.cat!==undefined){ V.cat = +d.cat; return render(); }
+  if(d.mas!==undefined){ var vacio=!V.borrador.length; sumar(+d.mas, 1); if(vacio) V.tkAbierto=true; return render(); }
+  if(d.menos!==undefined){ sumar(+d.menos, -1); return render(); }
+  if(d.quitar!==undefined){ V.borrador.splice(+d.quitar,1); return render(); }
+  if(d.nota!==undefined){ return modalNota(+d.nota); }
+  if(d.tab!==undefined){ V.tab = d.tab; return render(); }
+
+  if(d.iniciar!==undefined){ moverItems(d.iniciar.split(",").map(Number), "EN_PREPARACION"); return render(); }
+  if(d.listo!==undefined){ moverItems(d.listo.split(",").map(Number), "LISTO"); return render(); }
+  if(d.iniciarGrupo!==undefined){ moverGrupo(d.iniciarGrupo, "PENDIENTE", "EN_PREPARACION"); return render(); }
+  if(d.listoGrupo!==undefined){ moverGrupo(d.listoGrupo, "EN_PREPARACION", "LISTO"); return render(); }
+
+  if(d.entregar!==undefined){ moverItems([+d.entregar], "ENTREGADO"); return render(); }
+  if(d.anular!==undefined){ return anular(+d.anular); }
+
+  if(d.precios!==undefined){ return modalPrecios(+d.precios); }
+  if(d.cobrar!==undefined){ return modalCobrar(+d.cobrar); }
+  if(d.verComp!==undefined){ return modalComprobante(+d.verComp); }
+  if(d.precioProd!==undefined){ return modalPrecioProd(+d.precioProd); }
+  if(d.editProd!==undefined){ return modalProducto(+d.editProd); }
+  if(d.borrarProd!==undefined){ return borrarProducto(+d.borrarProd); }
+  if(d.restaurar!==undefined){
+    var pr = prod(+d.restaurar);
+    if(pr.precio===null){ toast("Falta el precio","Ponle un precio antes de restaurarlo.",true); return modalProducto(pr.id); }
+    pr.estado = "ACTIVO"; auditar("Producto restaurado", pr.nombre);
+    toast("Restaurado", pr.nombre+" vuelve a la carta"); return render();
+  }
+  if(d.agotar!==undefined){
+    var p = prod(+d.agotar);
+    if(p.estado==="INACTIVO") return;
+    p.estado = p.estado==="ACTIVO" ? "AGOTADO" : "ACTIVO";
+    auditar(p.estado==="AGOTADO"?"Producto agotado":"Producto reactivado", p.nombre);
+    toast(p.estado==="AGOTADO"?"Marcado agotado":"Reactivado", p.nombre);
+    return render();
+  }
+}
+
+function sumar(pid, delta){
+  var p = prod(pid);
+  if(p.estado==="AGOTADO") return;
+  var b = V.borrador.filter(function(x){return x.pid===pid;})[0];
+  if(!b){ if(delta<0) return; V.borrador.push({pid:pid, cant:1, obs:null}); return; }
+  b.cant += delta;
+  if(b.cant<=0) V.borrador.splice(V.borrador.indexOf(b),1);
+}
+
+function enviar(){
+  var at = S.atenciones.filter(function(a){return a.id===V.mesaId;})[0];
+  if(!at || !V.borrador.length) return;
+  var c = agregarComanda(at, V.borrador.map(function(b){
+    return {pid:b.pid, libre:b.libre, cant:b.cant, obs:b.obs};
+  }), V.user.id);
+  API.agregarComanda(at.id, V.borrador, V.user.id);
+  var fc = c.items.filter(function(i){return !i.precioDef;});
+  V.borrador = [];
+  toast("Enviado a cocina", destino(at)+" · ronda "+c.n+" · "+c.items.length+" ítem(s)");
+  if(fc.length) toast("Aviso a administración", fc.length+" ítem sin precio en "+destino(at), true);
+  render();
+}
+function repetir(){
+  var at = S.atenciones.filter(function(a){return a.id===V.mesaId;})[0];
+  var ult = at.comandas[at.comandas.length-1];
+  if(!ult) return;
+  V.borrador = ult.items.filter(function(i){return i.estado!=="ANULADO";}).map(function(i){
+    return {pid:i.productoId, libre:i.libre, cant:i.cant, obs:i.obs};
+  });
+  toast("Ronda copiada","Revisa antes de enviar.");
+  render();
+}
+function pedirCuenta(){
+  var at = S.atenciones.filter(function(a){return a.id===V.mesaId;})[0];
+  at.estado = "POR_COBRAR";
+  toast("Cuenta pedida","Administración ya la ve en «Por cobrar».");
+  V.vista="salon"; render();
+}
+function moverItems(ids, nuevo){
+  var avisos = [];
+  S.atenciones.forEach(function(a){
+    itemsDe(a).forEach(function(i){
+      if(ids.indexOf(i.id)<0) return;
+      i.estado = nuevo;
+      if(nuevo==="EN_PREPARACION") i.iniciadoEn = Date.now();
+      if(nuevo==="LISTO"){ i.listoEn = Date.now(); avisos.push({a:a, i:i}); }
+      if(nuevo==="ENTREGADO") i.entregadoEn = Date.now();
+    });
+  });
+  API.moverItems(ids, nuevo);
+  if(nuevo==="LISTO" && avisos.length){
+    avisos.forEach(function(x){ toast("🔔 Listo", destino(x.a)+" · "+x.i.cant+"× "+x.i.nombre); });
+  }
+  if(nuevo==="ENTREGADO") toast("Entregado","Marcado en la mesa.");
+}
+function moverGrupo(nombre, desde, hasta){
+  var ids = [];
+  S.atenciones.forEach(function(a){
+    if(a.estado!=="ABIERTA" && a.estado!=="POR_COBRAR") return;
+    if(a.sede!==V.sede) return;
+    itemsDe(a).forEach(function(i){ if(i.nombre===nombre && i.estado===desde) ids.push(i.id); });
+  });
+  moverItems(ids, hasta);
+}
+function anular(id){
+  var it=null, atn=null;
+  S.atenciones.forEach(function(a){ itemsDe(a).forEach(function(i){ if(i.id===id){ it=i; atn=a; } }); });
+  if(!it) return;
+  if(!D.puedeAnular(V.user.rol, it.estado)){
+    toast("No permitido","Ya está en cocina. Solo administración puede anularlo.",true); return;
+  }
+  var motivo = prompt("Motivo de la anulación:");
+  if(!motivo) return;
+  it.estado="ANULADO"; it.motivo=motivo;
+  API.anularItem(it.id, motivo, V.user ? V.user.nombre : "Sistema");
+  auditar("Ítem anulado", it.cant+"× "+it.nombre+" ("+destino(atn)+") · "+motivo);
+  toast("Anulado", it.nombre+" · "+motivo, true);
+  render();
+}
+
+/* ══════════════════ ARRANQUE ══════════════════ */
+el("demo").addEventListener("click", function(e){
+  var b = e.target.closest("button"); if(!b) return;
+  if(b.id==="btnReset"){
+    if(confirm("¿Reiniciar todos los datos de prueba?")){
+      sembrar();
+      API.reset();
+      if(V.user) login(V.user); else render();
+    }
+    return;
+  }
+  var rol = b.dataset.rol; if(!rol) return;
+  var u = USUARIOS.filter(function(x){ return x.rol===rol && (x.sede===V.sede || x.multi); })[0]
+       || USUARIOS.filter(function(x){ return x.rol===rol; })[0];
+  login(u);
+});
+
+if(!cargar()) sembrar();
+render();
+API.sincronizar().then(function(){
+  API.iniciarSSE();
+});
+setInterval(function(){
+  if(V.user && (V.vista==="cocina"||V.vista==="salon"||V.vista==="admin")){
+    API.sincronizar();
+  }
+}, 5000);
+})();

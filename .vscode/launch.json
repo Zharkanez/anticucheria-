@@ -1,0 +1,36 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Abrir la landing en Chrome",
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://localhost:5173/",
+      "webRoot": "${workspaceFolder}/public"
+    },
+    {
+      "name": "Abrir el sistema en Chrome",
+      "type": "chrome",
+      "request": "launch",
+      "url": "http://localhost:5173/sistema.html",
+      "webRoot": "${workspaceFolder}/public"
+    },
+    {
+      "name": "Depurar el servidor (Node)",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/server.mjs",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "name": "Depurar las pruebas",
+      "type": "node",
+      "request": "launch",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["--test", "tests/dominio.test.js"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    }
+  ]
+}

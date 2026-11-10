@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sistema Cecis</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="css/sistema.css">
+</head>
+<body>
+
+
+<div id="demo" class="sin-sesion">
+  <b>Modo prueba</b>
+  <span class="hide-s" id="demoWho">sin sesión</span>
+  <span class="sp"></span>
+  <span class="hide-s rolsw">Ver como:</span>
+  <button class="rolsw" data-rol="MOZO" type="button">Mozo</button>
+  <button class="rolsw" data-rol="COCINA" type="button">Cocina</button>
+  <button class="rolsw" data-rol="ADMIN" type="button">Admin</button>
+  <button id="btnReset" type="button">Reiniciar</button>
+</div>
+
+<div id="app"></div>
+<div id="toasts"></div>
+<div id="modal"></div>
+
+<script src="js/dominio.js"></script>
+<script src="js/sistema.js"></script>
+</body>
+</html>

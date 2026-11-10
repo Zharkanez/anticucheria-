@@ -1,0 +1,116 @@
+/**
+ * Servidor de producción y desarrollo · Anticuchería Cecis
+ * Conectado con PostgreSQL y sincronización en tiempo real vía SSE.
+ */
+import { createServer } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { initDb, isPostgres } from "./src/db.mjs";
+import { handleApiRequest } from "./src/api.mjs";
+
+// Cargar variables de entorno de .env si existe
+try {
+  if (process.loadEnvFile) {
+    process.loadEnvFile();
+  }
+} catch {
+  // Ignorar si el archivo .env no existe
+}
+
+const RAIZ = join(fileURLToPath(new URL(".", import.meta.url)), "public");
+const PUERTO = parseInt(process.env.PORT, 10) || 5173;
+
+const TIPOS = {
+  ".html": "text/html; charset=utf-8",
+  ".css":  "text/css; charset=utf-8",
+  ".js":   "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg":  "image/svg+xml",
+  ".png":  "image/png",
+  ".jpg":  "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".mp4":  "video/mp4",
+  ".webm": "video/webm",
+  ".woff2":"font/woff2",
+  ".ico":  "image/x-icon",
+};
+
+// Iniciar conexión con la base de datos
+await initDb();
+
+const server = createServer(async (req, res) => {
+  try {
+    // Si la ruta pertenece a la API, procesarla
+    if (req.url.startsWith("/api/")) {
+      const atendido = await handleApiRequest(req, res);
+      if (atendido) return;
+    }
+
+    let ruta = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (ruta === "/") ruta = "/index.html";
+
+    // Evitar ataques de directory traversal
+    const archivo = join(RAIZ, normalize(ruta).replace(/^(\.\.[/\\])+/, ""));
+    if (!archivo.startsWith(RAIZ)) {
+      res.writeHead(403).end("Prohibido");
+      return;
+    }
+
+    const info = await stat(archivo);
+    if (info.isDirectory()) {
+      res.writeHead(302, { Location: ruta.replace(/\/?$/, "/index.html") }).end();
+      return;
+    }
+
+    const tipo = TIPOS[extname(archivo).toLowerCase()] || "application/octet-stream";
+    const datos = await readFile(archivo);
+
+    // Soporte para video streaming / HTTP range requests
+    const rango = req.headers.range;
+    if (rango && tipo.startsWith("video/")) {
+      const [ini, fin] = rango.replace("bytes=", "").split("-");
+      const desde = parseInt(ini, 10);
+      const hasta = fin ? parseInt(fin, 10) : datos.length - 1;
+      res.writeHead(206, {
+        "Content-Type": tipo,
+        "Content-Range": `bytes ${desde}-${hasta}/${datos.length}`,
+        "Accept-Ranges": "bytes",
+        "Content-Length": hasta - desde + 1,
+      });
+      res.end(datos.subarray(desde, hasta + 1));
+      return;
+    }
+
+    // Cabeceras de caché: en producción se permite caché con revalidación
+    const isProd = process.env.NODE_ENV === "production";
+    res.writeHead(200, {
+      "Content-Type": tipo,
+      "Content-Length": datos.length,
+      "Cache-Control": isProd ? "public, max-age=3600" : "no-store",
+    });
+    res.end(datos);
+  } catch {
+    res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><meta charset="utf-8">
+      <body style="font-family:system-ui;background:#F6EBD8;color:#2A1B11;padding:48px">
+      <h1 style="margin:0 0 8px">404</h1>
+      <p>No existe <code>${req.url}</code></p>
+      <p><a href="/index.html">Landing</a> · <a href="/sistema.html">Sistema</a></p>
+      </body>`);
+  }
+});
+
+server.listen(PUERTO, "0.0.0.0", () => {
+  console.log(`
+  ╔══════════════════════════════════════════════╗
+     ANTICUCHERÍA CECIS · Producción y Dinámico
+  ╚══════════════════════════════════════════════╝
+
+    Motor BD:   ${isPostgres ? "PostgreSQL Conectado" : "Motor Dinámico Reactivo (Local)"}
+    Landing:    http://localhost:${PUERTO}/
+    Sistema:    http://localhost:${PUERTO}/sistema.html
+    API:        http://localhost:${PUERTO}/api/health
+`);
+});

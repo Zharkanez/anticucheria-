@@ -1,0 +1,196 @@
+# Anticuchería Cecis
+
+Landing pública e intranet de gestión. Callao, Perú · desde 1949.
+
+---
+
+## Cómo correrlo en VS Code
+
+**Solo necesitas Node 18 o superior.** No hay dependencias que instalar: `node_modules` no existe en este proyecto.
+
+1. Abre la carpeta en VS Code (`Archivo → Abrir carpeta…`).
+2. Cuando te pregunte por las extensiones recomendadas, acepta.
+3. Abre la terminal integrada con **Ctrl + Ñ** (o `Terminal → Nueva terminal`).
+4. Escribe:
+
+```bash
+npm run dev
+```
+
+5. Abre http://localhost:5173
+
+| Página | URL |
+|---|---|
+| Landing pública | http://localhost:5173/ |
+| Sistema interno | http://localhost:5173/sistema.html |
+
+El acceso al sistema también está enlazado al pie de la landing: **Personal del restaurante · Acceso al sistema**.
+
+Guarda cualquier archivo y recarga el navegador: el servidor no cachea nada, siempre ves la última versión.
+
+**Atajo:** `Ctrl + Shift + B` levanta el servidor sin escribir nada. Y en la pestaña *Ejecutar y depurar* tienes «Abrir la landing en Chrome», que arranca el navegador ya conectado al depurador — puedes poner puntos de interrupción en el JavaScript.
+
+---
+
+## Qué hay en cada carpeta
+
+```
+public/                 Todo lo que ve el navegador
+  index.html            Landing pública
+  sistema.html          Intranet (mozo, cocina, admin) — incluye el acceso
+  css/                  Un archivo por página
+  js/
+    landing.js          Animaciones y comportamiento de la landing
+    sistema.js          Interfaz del sistema (pantallas, eventos, render)
+    dominio.js          Reglas de negocio puras — sin DOM, probadas con node --test
+  assets/img/           Fotos y logos
+  assets/video/         Video del hero, ya limpio y en bucle
+
+tests/
+  dominio.test.js       43 pruebas de las reglas de negocio
+  datos.test.js         7 pruebas de integridad de los datos sembrados
+db/                     PostgreSQL: esquema, vistas y datos iniciales
+docs/
+  dossier-tecnico.html  Arquitectura y decisiones (ábrelo en el navegador)
+  plan-de-pruebas.md    Plan de pruebas y criterios de aceptación
+scripts/build.mjs       Empaqueta cada página en un solo archivo
+server.mjs              Servidor de desarrollo, sin dependencias
+docker-compose.yml      PostgreSQL 16 + Adminer
+```
+
+Los tres módulos son independientes: puedes tocar el CSS de la landing sin riesgo de romper el sistema.
+
+---
+
+## Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `npm run dev` | Levanta el servidor en el puerto 5173 |
+| `npm test` | Corre las 50 pruebas automatizadas |
+| `npm run build` | Genera `dist/` con cada página en **un solo archivo** |
+| `npm run db:up` | Levanta PostgreSQL con Docker |
+| `npm run db:sql` | Abre `psql` dentro del contenedor |
+| `npm run db:reset` | Borra la base y la vuelve a crear desde cero |
+
+`npm run build` sirve para mandar la landing por WhatsApp o abrirla sin servidor: incrusta el CSS, el JavaScript, las fotos y el video dentro del HTML.
+
+---
+
+## Calidad y pruebas
+
+Las reglas que cuestan dinero o rompen el historial no viven dentro de la interfaz: están aisladas en `public/js/dominio.js`, un módulo sin DOM y sin estado global. Eso permite probarlas de verdad.
+
+```bash
+npm test
+```
+
+Corre con el ejecutor de pruebas propio de Node — sin instalar nada.
+
+- **43 casos de dominio** (`tests/dominio.test.js`): dinero e IGV, máquina de estados del ítem, permisos de anulación, cierre de cuenta, estado derivado de la mesa, catálogo, comprobantes, cocina y un escenario completo de una mesa de principio a fin.
+- **7 casos de integridad de datos** (`tests/datos.test.js`): que ningún pedido de prueba apunte a un usuario borrado, que ningún producto quede sin categoría, que no haya ids repetidos y que todo usuario de prueba tenga contraseña y sede válida. Nacieron de un defecto real que dejaba el sistema en blanco.
+
+El resto —lo que solo se puede comprobar mirando la pantalla— está en **`docs/plan-de-pruebas.md`**: nueve recorridos manuales (R1 a R9) con su criterio de aceptación, la matriz de dispositivos y los límites declarados de esta maqueta.
+
+---
+
+## La base de datos
+
+Necesitas Docker Desktop.
+
+```bash
+npm run db:up
+```
+
+Levanta PostgreSQL 16 y ejecuta los tres archivos de `db/` en orden. En segundos tienes las dos sedes, las 26 mesas, los 13 productos y la composición de cada combo.
+
+Para mirar la base sin instalar nada más: **http://localhost:8080** (sistema PostgreSQL, servidor `db`, usuario `cecis`, base `cecis`). Si instalaste la extensión SQLTools, la conexión «Cecis local» ya está configurada en `.vscode/settings.json`.
+
+### Antes de producción
+
+1. Cambia `POSTGRES_PASSWORD` en `docker-compose.yml`.
+2. Reemplaza los hash de contraseña del seed. Traen el marcador `$argon2id$CAMBIAR`, que no permite iniciar sesión:
+   ```bash
+   npm i @node-rs/argon2
+   node -e "require('@node-rs/argon2').hash('laClaveReal').then(console.log)"
+   ```
+3. Configura el backup diario:
+   ```bash
+   docker exec cecis_db pg_dump -U cecis cecis | gzip > cecis_$(date +%F).sql.gz
+   ```
+
+---
+
+## Probar el sistema
+
+Abre `sistema.html`. Trae cargada una noche de trabajo y un mes de historial de ventas.
+
+Entras con usuario y contraseña; la contraseña se valida. Debajo del formulario tienes la lista de usuarios de prueba: **haz clic en cualquiera y se llenan solos los dos campos**.
+
+| Usuario | Contraseña | Rol | Sede |
+|---|---|---|---|
+| `admin` | `admin` | Administración — ve y cambia entre las dos sedes | Ambas |
+| `mozo1` | `mozo1` | Mozo | Sáenz Peña |
+| `mozo2` | `mozo2` | Mozo | Sáenz Peña |
+| `cocina1` | `cocina1` | Cocina | Sáenz Peña |
+| `mozo3` | `mozo3` | Mozo | Fernandini |
+| `cocina2` | `cocina2` | Cocina | Fernandini |
+
+> Estas contraseñas están en texto plano **solo en la maqueta**, para que puedas probar el sistema sin base de datos. En producción se reemplazan por hash Argon2id (ver *Antes de producción*).
+
+Ya no hay rol de Caja: caja y administración son la misma persona, así que cobrar, ver comprobantes y administrar la carta viven todos dentro de **Admin**.
+
+**Recorrido de prueba**
+
+1. **Mozo** (`mozo1`) — abre una mesa, agrega platos, ponle una nota a un ítem, manda un pedido fuera de carta y envía a cocina. En el celular, lo ya pedido aparece arriba, sin desplazarte.
+2. **Cocina** (`cocina1`) — INICIAR y luego LISTO. Prueba la vista «Por producto».
+3. **Mozo otra vez** — entrega lo que salió listo.
+4. **Admin** (`admin`) — la Mesa 07 tiene un ítem sin precio. Valorízalo y cobra.
+5. **Admin → Comprobantes** — filtra por fechas, busca por número, cliente, mesa o producto.
+6. **Admin → Productos** — crea uno nuevo, edítalo, márcalo agotado o elimínalo.
+7. **Admin → Sede** — cambia a Fernandini y comprueba que las mesas y las ventas cambian con ella.
+
+El recorrido detallado, con lo que debe pasar en cada paso, está en `docs/plan-de-pruebas.md`.
+
+Los datos viven en el navegador (`localStorage`). El botón **Reiniciar datos** devuelve todo al estado inicial.
+
+---
+
+## Decisiones que conviene conocer antes de tocar el código
+
+**El estado de la mesa no se guarda en ningún lado.** Se calcula: si hay una cuenta abierta, la mesa está ocupada. Por eso es imposible que quede marcada como ocupada con nadie sentado.
+
+**El precio se congela en el ítem.** Cada línea de un pedido guarda su propia copia del precio y del nombre. Si el anticucho sube de S/ 18 a S/ 20, la boleta de anoche sigue diciendo S/ 18.
+
+**Nada se borra.** Los trabajadores se desactivan, los ítems se anulan con motivo, y un producto que ya se vendió se archiva en lugar de eliminarse. Borrar de verdad rompería las boletas antiguas.
+
+**Un producto sin precio no se puede vender.** Queda archivado hasta que alguien le ponga uno.
+
+**La interfaz no decide nada de dinero.** Los totales, el IGV, los permisos de anulación y las validaciones de comprobante los resuelve `dominio.js`. Si mañana se reescribe la pantalla en React, las reglas y sus pruebas se mudan intactas.
+
+El razonamiento completo está en `docs/dossier-tecnico.html`.
+
+---
+
+## Lo que este proyecto todavía no es
+
+Esto es la **maqueta funcional**: todo corre en el navegador, sin backend. Sirve para probar los flujos con el equipo del restaurante y decidir qué cambiar antes de invertir en la versión de producción.
+
+Para producción falta, en este orden:
+
+1. Backend con Next.js + Prisma sobre la base de `db/`
+2. Autenticación real (Argon2id, sesiones revocables)
+3. Socket.IO para que las tablets se sincronicen entre sí — hoy el «tiempo real» funciona solo dentro de una pestaña
+4. Cierre de caja con arqueo
+5. Buscador de clientes con autocompletado
+6. Despliegue y backups
+
+La hoja de ruta con las 16 etapas está en el dossier.
+
+---
+
+## Pendiente de tu parte
+
+- El logo en PNG con **transparencia real**, o el archivo original del diseñador. El actual trae el cuadriculado pintado dentro de los píxeles y por eso deja restos sobre fondos oscuros.
+- Fotos de: criadilla, mollejitas, combinados, fuentes familiares, la fachada del local, y fotos del barrio para la sección Callao.
+- Enlaces de Instagram, TikTok y Google Maps de cada sede.
