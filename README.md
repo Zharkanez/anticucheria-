@@ -66,10 +66,11 @@ Los tres módulos son independientes: puedes tocar el CSS de la landing sin ries
 
 | Comando | Qué hace |
 |---|---|
-| `npm run dev` | Levanta el servidor en el puerto 5173 |
-| `npm test` | Corre las 50 pruebas automatizadas |
+| `npm start` | Levanta el servidor en modo producción |
+| `npm run dev` | Levanta el servidor de desarrollo en el puerto 5173 |
+| `npm test` | Corre las 54 pruebas automatizadas (dominio + datos + API) |
 | `npm run build` | Genera `dist/` con cada página en **un solo archivo** |
-| `npm run db:up` | Levanta PostgreSQL con Docker |
+| `npm run db:up` | Levanta PostgreSQL local con Docker |
 | `npm run db:sql` | Abre `psql` dentro del contenedor |
 | `npm run db:reset` | Borra la base y la vuelve a crear desde cero |
 
@@ -94,30 +95,38 @@ El resto —lo que solo se puede comprobar mirando la pantalla— está en **`do
 
 ---
 
-## La base de datos
+## La base de datos y Backend Dinámico
 
-Necesitas Docker Desktop.
+El backend ahora cuenta con soporte completo y nativo para **PostgreSQL**, así como sincronización en tiempo real vía Server-Sent Events (SSE).
 
-```bash
-npm run db:up
+### Conexión a PostgreSQL:
+Solo necesitas definir la variable de entorno `DATABASE_URL` (en tu archivo `.env` o en tu proveedor de nube como Railway, Render, Supabase o Neon):
+
+```env
+DATABASE_URL=postgresql://usuario:password@host:5432/nombre_base_datos
 ```
 
-Levanta PostgreSQL 16 y ejecuta los tres archivos de `db/` en orden. En segundos tienes las dos sedes, las 26 mesas, los 13 productos y la composición de cada combo.
+Al arrancar el servidor (`npm start` o `npm run dev`), detectará automáticamente la base de datos, creará las tablas y sembrará los datos maestros automáticamente si está vacía.
 
-Para mirar la base sin instalar nada más: **http://localhost:8080** (sistema PostgreSQL, servidor `db`, usuario `cecis`, base `cecis`). Si instalaste la extensión SQLTools, la conexión «Cecis local» ya está configurada en `.vscode/settings.json`.
+Si no se define `DATABASE_URL`, el sistema opera automáticamente en **Modo Local Reactivo**, permitiendo probar y operar la plataforma sin interrupciones.
 
-### Antes de producción
+### Despliegue en Producción (Subir a una Página Web):
 
-1. Cambia `POSTGRES_PASSWORD` en `docker-compose.yml`.
-2. Reemplaza los hash de contraseña del seed. Traen el marcador `$argon2id$CAMBIAR`, que no permite iniciar sesión:
-   ```bash
-   npm i @node-rs/argon2
-   node -e "require('@node-rs/argon2').hash('laClaveReal').then(console.log)"
-   ```
-3. Configura el backup diario:
-   ```bash
-   docker exec cecis_db pg_dump -U cecis cecis | gzip > cecis_$(date +%F).sql.gz
-   ```
+El proyecto incluye configuración lista para desplegar en cualquier plataforma en la nube:
+
+1. **Railway** (`railway.json` incluido):
+   - Conecta tu repositorio Git o ejecuta `railway up`.
+   - Agrega un plugin de PostgreSQL en Railway.
+   - Railway inyectará automáticamente `DATABASE_URL` y desplegará la aplicación web.
+
+2. **Render** (`render.yaml` incluido):
+   - Sube tu repositorio a GitHub / GitLab.
+   - Crea un "Blueprint" en Render apuntando a `render.yaml`.
+   - Creará automáticamente el servicio web y la base de datos PostgreSQL gestionada.
+
+3. **Docker**:
+   - `docker build -t anticucheria-cecis .`
+   - `docker run -p 5173:5173 -e DATABASE_URL=... anticucheria-cecis`
 
 ---
 
@@ -125,7 +134,7 @@ Para mirar la base sin instalar nada más: **http://localhost:8080** (sistema Po
 
 Abre `sistema.html`. Trae cargada una noche de trabajo y un mes de historial de ventas.
 
-Entras con usuario y contraseña; la contraseña se valida. Debajo del formulario tienes la lista de usuarios de prueba: **haz clic en cualquiera y se llenan solos los dos campos**.
+Entras con usuario y contraseña (las contraseñas ya están protegidas con **Argon2id** de forma segura). Debajo del formulario tienes la lista de usuarios de prueba: **haz clic en cualquiera y se llenan solos los dos campos**.
 
 | Usuario | Contraseña | Rol | Sede |
 |---|---|---|---|
@@ -136,7 +145,7 @@ Entras con usuario y contraseña; la contraseña se valida. Debajo del formulari
 | `mozo3` | `mozo3` | Mozo | Fernandini |
 | `cocina2` | `cocina2` | Cocina | Fernandini |
 
-> Estas contraseñas están en texto plano **solo en la maqueta**, para que puedas probar el sistema sin base de datos. En producción se reemplazan por hash Argon2id (ver *Antes de producción*).
+> Los usuarios cuentan con hash Argon2id real y validación criptográfica en backend.
 
 Ya no hay rol de Caja: caja y administración son la misma persona, así que cobrar, ver comprobantes y administrar la carta viven todos dentro de **Admin**.
 
