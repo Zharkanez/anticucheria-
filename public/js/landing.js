@@ -7,12 +7,28 @@
   var h=''; for(var r=0;r<2;r++){ items.forEach(function(t){ h+='<span>'+t+' <i>&#9670;</i></span>'; }); }
   document.getElementById('cinta').innerHTML=h;
 
-  /* nav oculto hasta bajar */
+  /* nav oculto hasta bajar con histéresis y sin tirones */
   var nav=document.getElementById('nav'), navbg=document.getElementById('navbg'), wa=document.getElementById('waFloat');
-  var fijo=false;
+  var fijo=false, tickingScroll=false;
+  function updateNavScroll(){
+    var y = window.scrollY || document.documentElement.scrollTop;
+    if(!fijo && y > 150){
+      fijo = true;
+      if(nav) nav.classList.add('mini');
+      if(navbg) navbg.classList.add('on');
+      if(wa) wa.classList.add('on');
+    } else if(fijo && y < 70){
+      fijo = false;
+      if(nav) nav.classList.remove('mini');
+      if(navbg) navbg.classList.remove('on');
+      if(wa) wa.classList.remove('on');
+    }
+    tickingScroll = false;
+  }
   addEventListener('scroll', function(){
-    if(!fijo && scrollY > Math.min(innerHeight*0.45, 420)){
-      fijo=true; nav.classList.add('mini'); navbg.classList.add('on'); wa.classList.add('on');
+    if(!tickingScroll){
+      window.requestAnimationFrame(updateNavScroll);
+      tickingScroll = true;
     }
   }, {passive:true});
 

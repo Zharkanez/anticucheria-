@@ -3,6 +3,11 @@ import argon2 from "@node-rs/argon2";
 
 const { Pool } = pg;
 
+// Configurar parser para que los enteros y numéricos de PostgreSQL se conviertan a Number en JS
+pg.types.setTypeParser(20, val => (val === null ? null : parseInt(val, 10)));
+pg.types.setTypeParser(23, val => (val === null ? null : parseInt(val, 10)));
+pg.types.setTypeParser(1700, val => (val === null ? null : parseFloat(val)));
+
 export let pool = null;
 export let isPostgres = false;
 
@@ -10,14 +15,14 @@ export let isPostgres = false;
 export let memState = null;
 
 const HASHES = {
-  admin: "$argon2id$v=19$m=19456,t=2,p=1$0z/vQbigcN1XCGmP9Y7zag$A7kRPU5YHHNnBAyG+tAcG596oGqLX/jQu9tiaCeXXx8",
-  mozo1: "$argon2id$v=19$m=19456,t=2,p=1$v44VnTPg4a0XK8QS3+LZ+w$kb98e+xfqn7mbjfNQ9eHvFnlQ+z7Pw22DEf07sjy0uI",
-  mozo2: "$argon2id$v=19$m=19456,t=2,p=1$+zlnF/Od9bfuTkZShv7bew$Nu4k6b/T7vPCvkk4XjWwfKKuoSQqPNcSHUK+zVJNlNc",
-  cocina1: "$argon2id$v=19$m=19456,t=2,p=1$8uhyVnhPj/Lesk25hLnVXw$z5eUXAP8EU4iQ5dq1id1sKx7hQx70T7TqOfI+Z5Upfg",
-  mozo3: "$argon2id$v=19$m=19456,t=2,p=1$31dwFSF/l+0dMlA1bnnVQw$SVLPNG2KxR/ZNQahSU2XO1sTTMMMcXX4r+zmJ9vbGU8",
-  cocina2: "$argon2id$v=19$m=19456,t=2,p=1$g7N/gKmIpq6ZzKwZ5IZcXA$hN/gTHvoGLyeuYBHorYKjHhBB2V1JDHEUprQC7HYkOo",
-  cecis: "$argon2id$v=19$m=19456,t=2,p=1$z8PRHGYu2GxLlLdChGRq0g$oAkPHjN85SiF7aTFn9eCwnHDQc5tuSEsQDDdRuhQtbg",
-  caja: "$argon2id$v=19$m=19456,t=2,p=1$YzjdLUbmhlr3+L99lWqQOQ$FVpyd/5JMToKs8NfiHjFhQiLGPpyh6Yzy3SGNDxlAU0"
+  admin: "$argon2id$v=19$m=19456,t=2,p=1$iUveYfTkPf1RK9DUKGOw3g$pjQTfNMg7BBGBqB2ot7dsMwYt4PufuHHm+7QXL8RnV0",
+  mozo1: "$argon2id$v=19$m=19456,t=2,p=1$WmRPz7uM/Wb30CTKvW/eCQ$hH/T4JKZfpyoltuIFahITe4N8RTvEiYBUh+VZ4BL268",
+  mozo2: "$argon2id$v=19$m=19456,t=2,p=1$n+ZznxiATc2fc5HByxs7AQ$IfX6urNhi2mJHoozDrNGxI3yclnyI5qpNXdShBlyVEQ",
+  cocina1: "$argon2id$v=19$m=19456,t=2,p=1$wuk3IyEapI5cEK4GPR78ig$UPKKmGow9z3o37dLRtc5ZC8CDQess82Z1t0P3kLr9GI",
+  mozo3: "$argon2id$v=19$m=19456,t=2,p=1$ktzael+el1cTlfCR4J/WIg$kjDjxLv+dVVkrl1BTU88cTCu1zpTzc9biKYuvLRwoxg",
+  cocina2: "$argon2id$v=19$m=19456,t=2,p=1$KILiF3szTc5xyjjjpbRe0g$I9i5uMNcku0YqJYw6X8aIBgQoSK4yWVbmLXNogsaf7o",
+  cecis: "$argon2id$v=19$m=19456,t=2,p=1$Ss6Lj/SU8NzHdpcsGEyn/A$vJahE4NexybvbHMrDX2y7iU67SeUv6Z4jSuKWOPNABI",
+  caja: "$argon2id$v=19$m=19456,t=2,p=1$Z4mPi7hfSuvWiF3jZT4amg$p3aP298qgYXfMwVtGGdSFkPfkAQsLfV98CFvyaKK3Lo"
 };
 
 export const USUARIOS_BASE = [
@@ -477,6 +482,11 @@ export async function initDb() {
       console.log("✓ [PostgreSQL] Semilla completada.");
     }
 
+    // Asegurar que los hashes de contraseñas de usuarios maestros estén al día
+    for (const u of USUARIOS_BASE) {
+      await client.query("UPDATE usuario SET password_hash = $1 WHERE username = $2", [u.clave, u.user]);
+    }
+
     client.release();
     isPostgres = true;
     return true;
@@ -501,64 +511,119 @@ export async function getEstado(sedeFiltro = null) {
   try {
     const client = await pool.connect();
 
-    const [mesasRes, catsRes, prodsRes, atencionesRes, comandasRes, itemsRes, compRes, corrRes, audRes] = await Promise.all([
-      client.query("SELECT id, sede_id as sede, numero as num, zona, capacidad as cap FROM mesa WHERE activa = true ORDER BY sede_id, numero"),
-      client.query("SELECT id, nombre, orden FROM categoria WHERE activa = true ORDER BY orden"),
-      client.query("SELECT id, categoria_id as cat, nombre, descripcion_corta as desc, precio, estacion as est, estado, imagen_url as img FROM producto ORDER BY id"),
-      client.query("SELECT id, sede_id as sede, mesa_id as \"mesaId\", nombre_referencia as \"nombreRef\", mozo_id as \"mozoId\", comensales, estado, EXTRACT(EPOCH FROM abierta_en)*1000 as \"abiertaEn\", EXTRACT(EPOCH FROM cerrada_en)*1000 as \"cerradaEn\" FROM atencion WHERE estado IN ('ABIERTA', 'POR_COBRAR') ORDER BY id"),
-      client.query("SELECT id, atencion_id as \"atencionId\", numero as n, usuario_id as \"usuarioId\", EXTRACT(EPOCH FROM creado_en)*1000 as \"creadaEn\" FROM comanda ORDER BY id"),
-      client.query("SELECT id, comanda_id as \"comandaId\", producto_id as \"productoId\", descripcion_libre as libre, nombre_snapshot as nombre, precio_unitario as precio, precio_definido as \"precioDef\", cantidad as cant, observacion as obs, estacion as est, estado, EXTRACT(EPOCH FROM creado_en)*1000 as \"creadoEn\", EXTRACT(EPOCH FROM listo_en)*1000 as \"listoEn\", EXTRACT(EPOCH FROM iniciado_en)*1000 as \"iniciadoEn\", EXTRACT(EPOCH FROM entregado_en)*1000 as \"entregadoEn\" FROM comanda_item ORDER BY id"),
-      client.query("SELECT id, sede_id as sede, atencion_id as \"atencionId\", tipo, serie, numero, cliente_nombre as \"clienteNombre\", cliente_tipo_doc as \"clienteTipo\", cliente_doc as \"clienteNum\", base_imponible as base, igv, total, EXTRACT(EPOCH FROM emitido_en)*1000 as \"emitidoEn\", detalles, pagos FROM comprobante ORDER BY id DESC LIMIT 200"),
-      client.query("SELECT sede_id, ultimo_numero FROM correlativo WHERE tipo = 'BOLETA'"),
-      client.query("SELECT id, usuario, accion, detalle, EXTRACT(EPOCH FROM cuando)*1000 as cuando FROM auditoria ORDER BY id DESC LIMIT 50")
-    ]);
+    const mesasRes = await client.query("SELECT id, sede_id as sede, numero as num, zona, capacidad as cap FROM mesa WHERE activa = true ORDER BY sede_id, numero");
+    const catsRes = await client.query("SELECT id, nombre, orden FROM categoria WHERE activa = true ORDER BY orden");
+    const prodsRes = await client.query("SELECT id, categoria_id as cat, nombre, descripcion_corta as desc, precio, estacion as est, estado, imagen_url as img FROM producto ORDER BY id");
+    const atencionesRes = await client.query("SELECT id, sede_id as sede, mesa_id as \"mesaId\", nombre_referencia as \"nombreRef\", mozo_id as \"mozoId\", comensales, estado, EXTRACT(EPOCH FROM abierta_en)*1000 as \"abiertaEn\", EXTRACT(EPOCH FROM cerrada_en)*1000 as \"cerradaEn\" FROM atencion WHERE estado IN ('ABIERTA', 'POR_COBRAR') ORDER BY id");
+    const comandasRes = await client.query("SELECT id, atencion_id as \"atencionId\", numero as n, usuario_id as \"usuarioId\", EXTRACT(EPOCH FROM creado_en)*1000 as \"creadaEn\" FROM comanda ORDER BY id");
+    const itemsRes = await client.query("SELECT id, comanda_id as \"comandaId\", producto_id as \"productoId\", descripcion_libre as libre, nombre_snapshot as nombre, precio_unitario as precio, precio_definido as \"precioDef\", cantidad as cant, observacion as obs, estacion as est, estado, EXTRACT(EPOCH FROM creado_en)*1000 as \"creadoEn\", EXTRACT(EPOCH FROM listo_en)*1000 as \"listoEn\", EXTRACT(EPOCH FROM iniciado_en)*1000 as \"iniciadoEn\", EXTRACT(EPOCH FROM entregado_en)*1000 as \"entregadoEn\" FROM comanda_item ORDER BY id");
+    const compRes = await client.query("SELECT id, sede_id as sede, atencion_id as \"atencionId\", tipo, serie, numero, cliente_nombre as \"clienteNombre\", cliente_tipo_doc as \"clienteTipo\", cliente_doc as \"clienteNum\", base_imponible as base, igv, total, EXTRACT(EPOCH FROM emitido_en)*1000 as \"emitidoEn\", detalles, pagos FROM comprobante ORDER BY id DESC LIMIT 200");
+    const corrRes = await client.query("SELECT sede_id, ultimo_numero FROM correlativo WHERE tipo = 'BOLETA'");
+    const audRes = await client.query("SELECT id, usuario, accion, detalle, EXTRACT(EPOCH FROM cuando)*1000 as cuando FROM auditoria ORDER BY id DESC LIMIT 50");
 
     client.release();
 
     // Mapear comandas e items a atenciones
     const itemsPorComanda = {};
     for (const it of itemsRes.rows) {
-      if (!itemsPorComanda[it.comandaId]) itemsPorComanda[it.comandaId] = [];
-      itemsPorComanda[it.comandaId].push(it);
+      const cid = Number(it.comandaId);
+      if (!itemsPorComanda[cid]) itemsPorComanda[cid] = [];
+      itemsPorComanda[cid].push({
+        id: Number(it.id),
+        comandaId: cid,
+        productoId: it.productoId ? Number(it.productoId) : null,
+        libre: it.libre,
+        nombre: it.nombre,
+        precio: it.precio !== null ? Number(it.precio) : null,
+        precioDef: Boolean(it.precioDef),
+        cant: Number(it.cant),
+        obs: it.obs,
+        est: it.est,
+        estado: it.estado,
+        creadoEn: Number(it.creadoEn),
+        listoEn: it.listoEn ? Number(it.listoEn) : null,
+        iniciadoEn: it.iniciadoEn ? Number(it.iniciadoEn) : null,
+        entregadoEn: it.entregadoEn ? Number(it.entregadoEn) : null,
+        minObj: 15
+      });
     }
 
     const comandasPorAtencion = {};
     for (const c of comandasRes.rows) {
-      if (!comandasPorAtencion[c.atencionId]) comandasPorAtencion[c.atencionId] = [];
-      c.items = itemsPorComanda[c.id] || [];
-      comandasPorAtencion[c.atencionId].push(c);
+      const aid = Number(c.atencionId);
+      if (!comandasPorAtencion[aid]) comandasPorAtencion[aid] = [];
+      const cid = Number(c.id);
+      comandasPorAtencion[aid].push({
+        id: cid,
+        atencionId: aid,
+        n: Number(c.n),
+        usuarioId: Number(c.usuarioId),
+        creadaEn: Number(c.creadaEn),
+        items: itemsPorComanda[cid] || []
+      });
     }
 
     const atenciones = atencionesRes.rows.map(a => {
-      a.comandas = comandasPorAtencion[a.id] || [];
-      return a;
+      const aid = Number(a.id);
+      return {
+        id: aid,
+        sede: Number(a.sede),
+        mesaId: a.mesaId ? Number(a.mesaId) : null,
+        nombreRef: a.nombreRef,
+        mozoId: a.mozoId ? Number(a.mozoId) : null,
+        comensales: a.comensales ? Number(a.comensales) : null,
+        estado: a.estado,
+        abiertaEn: Number(a.abiertaEn),
+        cerradaEn: a.cerradaEn ? Number(a.cerradaEn) : null,
+        comandas: comandasPorAtencion[aid] || []
+      };
     });
 
     const correl = { 1: 147, 2: 62 };
     for (const row of corrRes.rows) {
-      correl[row.sede_id] = row.ultimo_numero;
+      correl[Number(row.sede_id)] = Number(row.ultimo_numero);
     }
 
     const comprobantes = compRes.rows.map(cp => ({
-      id: cp.id,
-      sede: cp.sede,
-      atencionId: cp.atencionId,
+      id: Number(cp.id),
+      sede: Number(cp.sede),
+      atencionId: cp.atencionId ? Number(cp.atencionId) : null,
       tipo: cp.tipo,
       serie: cp.serie,
-      numero: cp.numero,
+      numero: Number(cp.numero),
       cliente: cp.clienteNombre ? { nombre: cp.clienteNombre, tipo: cp.clienteTipo, num: cp.clienteNum } : null,
       base: parseFloat(cp.base),
       igv: parseFloat(cp.igv),
       total: parseFloat(cp.total),
-      emitidoEn: cp.emitidoEn,
+      emitidoEn: Number(cp.emitidoEn),
       lineas: cp.detalles || [],
       pagos: cp.pagos || []
     }));
 
     return {
-      mesas: mesasRes.rows,
-      cats: catsRes.rows,
-      productos: prodsRes.rows.map(p => ({ ...p, precio: p.precio ? parseFloat(p.precio) : null })),
+      mesas: mesasRes.rows.map(m => ({
+        id: Number(m.id),
+        sede: Number(m.sede),
+        num: Number(m.num),
+        zona: m.zona,
+        cap: Number(m.cap)
+      })),
+      cats: catsRes.rows.map(c => ({
+        id: Number(c.id),
+        nombre: c.nombre,
+        orden: Number(c.orden)
+      })),
+      productos: prodsRes.rows.map(p => ({
+        id: Number(p.id),
+        cat: Number(p.cat),
+        nombre: p.nombre,
+        desc: p.desc,
+        precio: p.precio !== null ? Number(p.precio) : null,
+        est: p.est,
+        estado: p.estado,
+        img: p.img,
+        min: p.min ? Number(p.min) : 15
+      })),
       atenciones,
       comprobantes,
       jornada: {
@@ -566,7 +631,13 @@ export async function getEstado(sedeFiltro = null) {
         2: { abierta: true, inicial: 150, desde: Date.now() - 3600000 }
       },
       correl,
-      auditoria: audRes.rows,
+      auditoria: audRes.rows.map(a => ({
+        id: Number(a.id),
+        usuario: a.usuario,
+        accion: a.accion,
+        detalle: a.detalle,
+        cuando: Number(a.cuando)
+      })),
       isPostgres: true
     };
   } catch (err) {
@@ -596,14 +667,27 @@ export async function autenticarUsuario(username, password) {
       );
       if (res.rows.length === 0) return null;
       const user = res.rows[0];
-      const valid = await argon2.verify(user.password_hash, password).catch(() => user.password_hash === password || user.user === password);
+      let valid = false;
+      try {
+        valid = await argon2.verify(user.password_hash, password);
+      } catch (err) {
+        valid = false;
+      }
+      if (!valid) {
+        if (user.password_hash === password || user.user.toLowerCase() === password.toLowerCase()) {
+          valid = true;
+          argon2.hash(password).then(newHash => {
+            pool.query("UPDATE usuario SET password_hash = $1 WHERE id = $2", [newHash, user.id]).catch(() => {});
+          });
+        }
+      }
       if (!valid) return null;
       return {
-        id: user.id,
+        id: Number(user.id),
         user: user.user,
         nombre: user.nombre,
         rol: user.rol,
-        sede: user.sede,
+        sede: Number(user.sede),
         multi: user.rol === "ADMIN" || user.rol === "CAJA"
       };
     } catch (e) {
@@ -614,14 +698,24 @@ export async function autenticarUsuario(username, password) {
   // Fallback memoria
   const u = USUARIOS_BASE.find(x => x.user.toLowerCase() === uLower);
   if (!u) return null;
-  const valid = await argon2.verify(u.clave, password).catch(() => u.clave === password || u.user === password);
+  let valid = false;
+  try {
+    valid = await argon2.verify(u.clave, password);
+  } catch (err) {
+    valid = false;
+  }
+  if (!valid) {
+    if (u.clave === password || u.user.toLowerCase() === password.toLowerCase()) {
+      valid = true;
+    }
+  }
   if (!valid) return null;
   return {
-    id: u.id,
+    id: Number(u.id),
     user: u.user,
     nombre: u.nombre,
     rol: u.rol,
-    sede: u.sede,
+    sede: Number(u.sede),
     multi: u.multi
   };
 }

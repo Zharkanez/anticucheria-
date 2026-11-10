@@ -130,10 +130,12 @@ body.hasfx, body.hasfx a, body.hasfx button{cursor:none}
 /* ══════ NAV ══════ */
 .nav{position:fixed; top:0; left:0; right:0; z-index:600; display:flex; align-items:center;
   justify-content:space-between; gap:20px; max-width:var(--maxw); margin:0 auto; padding:16px 26px;
-  transition:padding .4s cubic-bezier(.2,.7,.2,1)}
+  transform:translateZ(0); backface-visibility:hidden; -webkit-backface-visibility:hidden;
+  transition:padding .3s ease}
 .nav-bg{position:fixed; top:0; left:0; right:0; height:86px; z-index:590;
   background:var(--crema-2);
-  transform:translateY(-101%); transition:transform .55s cubic-bezier(.2,.75,.2,1)}
+  transform:translateY(-101%) translateZ(0); backface-visibility:hidden; -webkit-backface-visibility:hidden;
+  transition:transform .35s ease}
 .nav-bg::after{content:""; position:absolute; left:0; right:0; bottom:0; height:2px;
   background:linear-gradient(90deg, rgba(150,48,28,0), var(--ladrillo) 18%, var(--fuego) 50%, var(--ladrillo) 82%, rgba(150,48,28,0))}
 .nav-est{display:none; align-items:center; gap:8px; font-family:"Barlow Condensed",sans-serif;
@@ -147,19 +149,14 @@ body.hasfx, body.hasfx a, body.hasfx button{cursor:none}
   background:var(--ladrillo); transition:right .32s cubic-bezier(.2,.7,.2,1)}
 .nav-links a:not(.nav-wa):hover::after{right:0}
 @media(max-width:1080px){.nav-est{display:none!important}}
-.nav-bg.on{transform:translateY(0)}
+.nav-bg.on{transform:translateY(0) translateZ(0)}
 .nav-logo{display:block; height:66px; width:auto; flex:none; opacity:0; transform:translateY(-8px) scale(.94);
-  pointer-events:none; transition:opacity .5s cubic-bezier(.2,.75,.2,1), transform .5s cubic-bezier(.2,.75,.2,1)}
-.nav-logo img{height:66px; width:auto}
+  pointer-events:none; transition:opacity .4s ease, transform .4s ease}
+.nav-logo img{height:66px; width:auto; filter:drop-shadow(0 2px 8px rgba(150,48,28,.35))}
 .nav.mini .nav-logo{opacity:1; transform:none; pointer-events:auto}
-.nav-logo img{filter:drop-shadow(0 3px 10px rgba(150,48,28,.45)); animation:brillo 4s ease-in-out infinite}
-
-@keyframes brillo{
-  0%,100%{filter:drop-shadow(0 3px 10px rgba(150,48,28,.35))}
-  50%{filter:drop-shadow(0 3px 18px rgba(232,134,58,.65))}}
-.nav-logo:hover img{filter:drop-shadow(0 3px 22px rgba(232,134,58,.85))}
+.nav-logo:hover img{filter:drop-shadow(0 3px 14px rgba(232,134,58,.65))}
 .nav-links{display:flex; gap:24px; align-items:center; opacity:0; pointer-events:none;
-  transform:translateY(-6px); transition:opacity .45s .1s, transform .45s .1s}
+  transform:translateY(-6px); transition:opacity .35s ease, transform .35s ease}
 .nav.mini .nav-links{opacity:1; pointer-events:auto; transform:none}
 .nav-links a{font-family:"Barlow Condensed",sans-serif; font-size:14.5px; font-weight:600;
   letter-spacing:.18em; text-transform:uppercase; color:var(--tinta-2); transition:color .2s}
