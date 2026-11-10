@@ -59,6 +59,14 @@ var LS = "cecis_sistema_v2";
 var API = {
   activo: false,
   isPostgres: false,
+  _bloqueadoHasta: 0,
+  _ultimoHash: "",
+  bloquearSync(ms) {
+    this._bloqueadoHasta = Date.now() + (ms || 700);
+  },
+  estaBloqueado() {
+    return Date.now() < this._bloqueadoHasta;
+  },
   async req(url, metodo, body) {
     try {
       var opt = { method: metodo || "GET", headers: {} };
@@ -76,57 +84,103 @@ var API = {
   async login(user, password) {
     return await this.req("/api/auth/login", "POST", { user: user, password: password });
   },
-  async sincronizar() {
+  async sincronizar(forzar) {
+    if (!forzar && this.estaBloqueado()) return;
     var data = await this.req("/api/estado");
+    if (!forzar && this.estaBloqueado()) return;
     if (data && data.ok && data.s) {
       this.activo = true;
       this.isPostgres = !!data.isPostgres;
+      var hash = this.calcularHash(data.s);
+      if (!forzar && hash === this._ultimoHash) {
+        return; // Nada ha cambiado: evitar repintados y parpadeos
+      }
+      this._ultimoHash = hash;
       S = data.s;
       actualizarBadgeBd();
       render();
     }
   },
+  calcularHash(s) {
+    if (!s) return "";
+    var atStr = (s.atenciones || []).map(function(a){
+      var its = [];
+      (a.comandas || []).forEach(function(c){
+        (c.items || []).forEach(function(i){
+          its.push(i.id + ":" + i.estado + ":" + (i.precioDef ? i.precio : "x"));
+        });
+      });
+      return a.id + ":" + a.estado + ":" + a.mesaId + "[" + its.join(",") + "]";
+    }).join("|");
+    var prodStr = (s.productos || []).map(function(p){
+      return p.id + ":" + p.precio + ":" + p.estado;
+    }).join("|");
+    var cpCount = (s.comprobantes || []).length;
+    return atStr + "||" + prodStr + "||" + cpCount;
+  },
   async abrirAtencion(mesaId, mozoId, comensales, nombreRef, sede) {
+    this.bloquearSync(900);
+    this._ultimoHash = this.calcularHash(S);
     return await this.req("/api/atenciones", "POST", {
       mesaId: mesaId, mozoId: mozoId, comensales: comensales, nombreRef: nombreRef, sede: sede
     });
   },
   async agregarComanda(atencionId, lineas, usuarioId) {
+    this.bloquearSync(900);
+    this._ultimoHash = this.calcularHash(S);
     return await this.req("/api/atenciones/" + atencionId + "/comandas", "POST", {
       lineas: lineas, usuarioId: usuarioId
     });
   },
   async moverItems(ids, nuevoEstado) {
+    this.bloquearSync(900);
+    this._ultimoHash = this.calcularHash(S);
     return await this.req("/api/items/estado", "POST", { ids: ids, nuevoEstado: nuevoEstado });
   },
   async anularItem(id, motivo, usuario) {
+    this.bloquearSync(900);
+    this._ultimoHash = this.calcularHash(S);
     return await this.req("/api/items/anular", "POST", { id: id, motivo: motivo, usuario: usuario });
   },
   async asignarPrecios(precios, usuario) {
+    this.bloquearSync(900);
+    this._ultimoHash = this.calcularHash(S);
     return await this.req("/api/items/precios", "POST", { precios: precios, usuario: usuario });
   },
   async emitirComprobante(atencionId, tipo, cliente, pagos, usuarioId) {
+    this.bloquearSync(900);
+    this._ultimoHash = this.calcularHash(S);
     return await this.req("/api/comprobantes", "POST", {
       atencionId: atencionId, tipo: tipo, cliente: cliente, pagos: pagos, usuarioId: usuarioId
     });
   },
   async guardarProducto(p) {
+    this.bloquearSync(800);
     return await this.req("/api/productos", "POST", p);
   },
   async eliminarProducto(id) {
+    this.bloquearSync(800);
     return await this.req("/api/productos/" + id, "DELETE");
   },
   async reset() {
+    this.bloquearSync(800);
     return await this.req("/api/reset", "POST");
   },
   iniciarSSE() {
     if (typeof EventSource === "undefined") return;
     try {
+      var self = this;
       var es = new EventSource("/api/events");
-      es.onmessage = function() { API.sincronizar(); };
+      es.onmessage = function() {
+        if (!self.estaBloqueado()) self.sincronizar(false);
+      };
       var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "base_reiniciada", "precios_asignados"];
       evts.forEach(function(ev) {
-        es.addEventListener(ev, function() { API.sincronizar(); });
+        es.addEventListener(ev, function() {
+          if (!self.estaBloqueado()) {
+            setTimeout(function(){ self.sincronizar(false); }, 250);
+          }
+        });
       });
     } catch(e) {}
   }
@@ -558,8 +612,14 @@ function vMesa(){
   var at = S.atenciones.filter(function(a){
     return Number(a.id)===Number(V.mesaId) || (a.mesaId && Number(a.mesaId)===Number(V.mesaId));
   })[0];
+  if(!at && V.mesaId){
+    var m = S.mesas.filter(function(x){ return Number(x.id) === Number(V.mesaId); })[0];
+    if(m){
+      at = { id: V.mesaId, mesaId: m.id, sede: V.sede, abiertaEn: Date.now(), comandas: [] };
+    }
+  }
   if(!at) { V.vista="salon"; return vSalon(); }
-  V.mesaId = at.id;
+  if(at.id) V.mesaId = at.id;
   var yaServido = itemsDe(at);
   var h = cabecera();
   h += '<div class="pg">';
@@ -1461,30 +1521,33 @@ function anular(id){
 }
 
 /* ══════════════════ ARRANQUE ══════════════════ */
-el("demo").addEventListener("click", function(e){
-  var b = e.target.closest("button"); if(!b) return;
-  if(b.id==="btnReset"){
-    if(confirm("¿Reiniciar todos los datos de prueba?")){
-      sembrar();
-      API.reset();
-      if(V.user) login(V.user); else render();
+var dDemo = el("demo");
+if(dDemo){
+  dDemo.addEventListener("click", function(e){
+    var b = e.target.closest("button"); if(!b) return;
+    if(b.id==="btnReset"){
+      if(confirm("¿Reiniciar todos los datos de prueba?")){
+        sembrar();
+        API.reset();
+        if(V.user) login(V.user); else render();
+      }
+      return;
     }
-    return;
-  }
-  var rol = b.dataset.rol; if(!rol) return;
-  var u = USUARIOS.filter(function(x){ return x.rol===rol && (x.sede===V.sede || x.multi); })[0]
-       || USUARIOS.filter(function(x){ return x.rol===rol; })[0];
-  login(u);
-});
+    var rol = b.dataset.rol; if(!rol) return;
+    var u = USUARIOS.filter(function(x){ return x.rol===rol && (x.sede===V.sede || x.multi); })[0]
+         || USUARIOS.filter(function(x){ return x.rol===rol; })[0];
+    login(u);
+  });
+}
 
-if(!cargar()) sembrar();
+S = nuevoEstado();
 render();
-API.sincronizar().then(function(){
+API.sincronizar(true).then(function(){
   API.iniciarSSE();
 });
 setInterval(function(){
   if(V.user && (V.vista==="cocina"||V.vista==="salon"||V.vista==="admin")){
-    API.sincronizar();
+    API.sincronizar(false);
   }
-}, 5000);
+}, 15000);
 })();

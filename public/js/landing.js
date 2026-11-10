@@ -7,19 +7,19 @@
   var h=''; for(var r=0;r<2;r++){ items.forEach(function(t){ h+='<span>'+t+' <i>&#9670;</i></span>'; }); }
   document.getElementById('cinta').innerHTML=h;
 
-  /* nav oculto hasta bajar con histéresis y sin tirones */
+  /* nav fijo con transicion suave de fondo y sin tirones */
   var nav=document.getElementById('nav'), navbg=document.getElementById('navbg'), wa=document.getElementById('waFloat');
   var fijo=false, tickingScroll=false;
   function updateNavScroll(){
     var y = window.scrollY || document.documentElement.scrollTop;
-    if(!fijo && y > 150){
+    if(!fijo && y > 50){
       fijo = true;
-      if(nav) nav.classList.add('mini');
+      if(nav) nav.classList.add('scrolled');
       if(navbg) navbg.classList.add('on');
       if(wa) wa.classList.add('on');
-    } else if(fijo && y < 70){
+    } else if(fijo && y < 20){
       fijo = false;
-      if(nav) nav.classList.remove('mini');
+      if(nav) nav.classList.remove('scrolled');
       if(navbg) navbg.classList.remove('on');
       if(wa) wa.classList.remove('on');
     }
