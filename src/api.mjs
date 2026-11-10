@@ -10,6 +10,7 @@ import {
   emitirComprobante,
   guardarProducto,
   eliminarProducto,
+  registrarAuditoria,
   resetDatabase,
   SEDES_BASE,
   PRODUCTOS_BASE
@@ -248,6 +249,19 @@ export async function handleApiRequest(req, res) {
       await resetDatabase();
       broadcastEvent("base_reiniciada", {});
       sendJson(res, 200, { ok: true });
+    } catch (err) {
+      sendJson(res, 500, { error: err.message });
+    }
+    return true;
+  }
+
+  // 14. Registrar Auditoría
+  if (ruta === "/api/auditoria" && metodo === "POST") {
+    try {
+      const { accion, detalle, usuario } = await leerJson(req);
+      const reg = await registrarAuditoria({ accion, detalle, usuario });
+      broadcastEvent("auditoria_registrada", reg);
+      sendJson(res, 201, { ok: true, auditoria: reg });
     } catch (err) {
       sendJson(res, 500, { error: err.message });
     }

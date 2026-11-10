@@ -116,7 +116,9 @@ var API = {
       return p.id + ":" + p.precio + ":" + p.estado;
     }).join("|");
     var cpCount = (s.comprobantes || []).length;
-    return atStr + "||" + prodStr + "||" + cpCount;
+    var audLen = (s.auditoria || []).length;
+    var audLast = audLen ? (s.auditoria[audLen - 1].id + ":" + s.auditoria[audLen - 1].cuando) : "0";
+    return atStr + "||" + prodStr + "||" + cpCount + "||" + audLen + ":" + audLast;
   },
   async abrirAtencion(mesaId, mozoId, comensales, nombreRef, sede) {
     this.bloquearSync(900);
@@ -154,6 +156,10 @@ var API = {
       atencionId: atencionId, tipo: tipo, cliente: cliente, pagos: pagos, usuarioId: usuarioId
     });
   },
+  async auditar(accion, detalle, usuario) {
+    this.bloquearSync(600);
+    return await this.req("/api/auditoria", "POST", { accion: accion, detalle: detalle, usuario: usuario });
+  },
   async guardarProducto(p) {
     this.bloquearSync(800);
     return await this.req("/api/productos", "POST", p);
@@ -174,7 +180,7 @@ var API = {
       es.onmessage = function() {
         if (!self.estaBloqueado()) self.sincronizar(false);
       };
-      var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "base_reiniciada", "precios_asignados"];
+      var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "base_reiniciada", "precios_asignados", "auditoria_registrada"];
       evts.forEach(function(ev) {
         es.addEventListener(ev, function() {
           if (!self.estaBloqueado()) {
@@ -399,8 +405,23 @@ function emitirComprobante(at, tipo, cliente, pagos, cuando){
   return cp;
 }
 function auditar(accion, detalle){
-  S.auditoria.push({id:S.auditoria.length+1, usuario: V.user? V.user.nombre : "sistema",
-    accion:accion, detalle:detalle, cuando:Date.now()});
+  var u = V.user ? (V.user.nombre || V.user.user) : "Sistema";
+  var entrada = {
+    id: Date.now(),
+    usuario: u,
+    accion: accion,
+    detalle: detalle,
+    cuando: Date.now()
+  };
+  S.auditoria.push(entrada);
+  API.auditar(accion, detalle, u).then(function(res){
+    if (res && res.auditoria && res.auditoria.id) {
+      entrada.id = Number(res.auditoria.id);
+      entrada.cuando = Number(res.auditoria.cuando);
+    }
+  }).catch(function(e){
+    console.warn("Fallo guardando auditoria en servidor:", e);
+  });
 }
 
 /* ══════════════════ UTILIDADES ══════════════════ */
@@ -1033,11 +1054,12 @@ function tabRep(){
 }
 
 function tabAud(){
-  var h = '<h2 class="tit">Auditoría</h2><p class="sub">Toda acción sensible queda registrada con usuario y hora.</p>';
-  if(!S.auditoria.length) return h+'<div class="card"><div class="vacio">Sin movimientos todavía. Anula un ítem o cambia un precio para verlo aquí.</div></div>';
-  h += '<div class="tw"><table><thead><tr><th>Hora</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>';
-  S.auditoria.slice().reverse().forEach(function(a){
-    h += '<tr><td>'+hora(a.cuando)+'</td><td>'+esc(a.usuario)+'</td><td><b>'+esc(a.accion)+'</b></td><td>'+esc(a.detalle)+'</td></tr>';
+  var h = '<h2 class="tit">Auditoría</h2><p class="sub">Toda acción sensible queda registrada en la base de datos con usuario y hora.</p>';
+  if(!S.auditoria || !S.auditoria.length) return h+'<div class="card"><div class="vacio">Sin movimientos todavía. Anula un ítem o cambia un precio para verlo aquí.</div></div>';
+  h += '<div class="tw"><table><thead><tr><th>Hora</th><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>';
+  var lista = S.auditoria.slice().sort(function(a, b){ return Number(b.cuando) - Number(a.cuando); });
+  lista.forEach(function(a){
+    h += '<tr><td>'+hora(a.cuando)+'</td><td class="muted">'+fechaCorta(a.cuando)+'</td><td>'+esc(a.usuario)+'</td><td><b>'+esc(a.accion)+'</b></td><td>'+esc(a.detalle)+'</td></tr>';
   });
   return h + '</tbody></table></div>';
 }

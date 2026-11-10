@@ -105,4 +105,19 @@ test.describe("Capa de Base de Datos y API Dinámica", async () => {
     const accion = await db.eliminarProducto(pId);
     assert.ok(accion === "ELIMINADO" || accion === "ARCHIVADO");
   });
+
+  test("registra y persiste eventos de auditoría", async () => {
+    const reg = await db.registrarAuditoria({
+      usuario: "Cecilia",
+      accion: "Precio cambiado",
+      detalle: "Porción de anticucho: S/ 18.00 → S/ 20.00"
+    });
+    assert.ok(reg, "debe retornar registro");
+    assert.equal(reg.usuario, "Cecilia");
+    assert.equal(reg.accion, "Precio cambiado");
+
+    const estado = await db.getEstado();
+    const existe = estado.auditoria.find(a => a.detalle === "Porción de anticucho: S/ 18.00 → S/ 20.00");
+    assert.ok(existe, "el evento de auditoría debe persistir en el estado");
+  });
 });

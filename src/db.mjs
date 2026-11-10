@@ -487,6 +487,15 @@ export async function initDb() {
       await client.query("UPDATE usuario SET password_hash = $1 WHERE username = $2", [u.clave, u.user]);
     }
 
+    // Asegurar que exista al menos un evento en la tabla de auditoría
+    const checkAud = await client.query("SELECT COUNT(*) FROM auditoria");
+    if (parseInt(checkAud.rows[0].count, 10) === 0) {
+      await client.query(
+        "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
+        ["Sistema", "Inicio de sistema", "Carga inicial de configuración y carta en PostgreSQL"]
+      );
+    }
+
     client.release();
     isPostgres = true;
     return true;
@@ -519,7 +528,7 @@ export async function getEstado(sedeFiltro = null) {
     const itemsRes = await client.query("SELECT id, comanda_id as \"comandaId\", producto_id as \"productoId\", descripcion_libre as libre, nombre_snapshot as nombre, precio_unitario as precio, precio_definido as \"precioDef\", cantidad as cant, observacion as obs, estacion as est, estado, EXTRACT(EPOCH FROM creado_en)*1000 as \"creadoEn\", EXTRACT(EPOCH FROM listo_en)*1000 as \"listoEn\", EXTRACT(EPOCH FROM iniciado_en)*1000 as \"iniciadoEn\", EXTRACT(EPOCH FROM entregado_en)*1000 as \"entregadoEn\" FROM comanda_item ORDER BY id");
     const compRes = await client.query("SELECT id, sede_id as sede, atencion_id as \"atencionId\", tipo, serie, numero, cliente_nombre as \"clienteNombre\", cliente_tipo_doc as \"clienteTipo\", cliente_doc as \"clienteNum\", base_imponible as base, igv, total, EXTRACT(EPOCH FROM emitido_en)*1000 as \"emitidoEn\", detalles, pagos FROM comprobante ORDER BY id DESC LIMIT 200");
     const corrRes = await client.query("SELECT sede_id, ultimo_numero FROM correlativo WHERE tipo = 'BOLETA'");
-    const audRes = await client.query("SELECT id, usuario, accion, detalle, EXTRACT(EPOCH FROM cuando)*1000 as cuando FROM auditoria ORDER BY id DESC LIMIT 50");
+    const audRes = await client.query("SELECT id, usuario, accion, detalle, EXTRACT(EPOCH FROM cuando)*1000 as cuando FROM auditoria ORDER BY id ASC LIMIT 200");
 
     client.release();
 
@@ -936,6 +945,43 @@ export async function anularItem({ id, motivo, usuario }) {
   }
 }
 
+export async function registrarAuditoria({ accion, detalle, usuario }) {
+  const u = usuario || "Sistema";
+  const a = accion || "Acción registrada";
+  const d = detalle || "";
+
+  if (isPostgres) {
+    const client = await pool.connect();
+    try {
+      const res = await client.query(
+        `INSERT INTO auditoria (usuario, accion, detalle, cuando)
+         VALUES ($1, $2, $3, now())
+         RETURNING id, EXTRACT(EPOCH FROM cuando)*1000 as cuando`,
+        [u, a, d]
+      );
+      return {
+        id: Number(res.rows[0].id),
+        usuario: u,
+        accion: a,
+        detalle: d,
+        cuando: Number(res.rows[0].cuando)
+      };
+    } finally {
+      client.release();
+    }
+  } else {
+    const entrada = {
+      id: memState.auditoria.length + 1,
+      usuario: u,
+      accion: a,
+      detalle: d,
+      cuando: Date.now()
+    };
+    memState.auditoria.push(entrada);
+    return entrada;
+  }
+}
+
 export async function asignarPrecios({ precios, usuario }) {
   if (isPostgres) {
     const client = await pool.connect();
@@ -1027,6 +1073,12 @@ export async function emitirComprobante({ atencionId, tipo, cliente, pagos, usua
         [atencionId]
       );
 
+      // Registrar auditoría de emisión
+      await client.query(
+        `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Comprobante emitido', $2, now())`,
+        ["Caja", `${tipo} ${corr.serie}-${String(corr.ultimo_numero).padStart(6, "0")} · S/ ${Number(total).toFixed(2)}`]
+      );
+
       await client.query("COMMIT");
       return {
         id: cpRes.rows[0].id,
@@ -1075,6 +1127,13 @@ export async function emitirComprobante({ atencionId, tipo, cliente, pagos, usua
       lineas
     };
     memState.comprobantes.push(cp);
+    memState.auditoria.push({
+      id: memState.auditoria.length + 1,
+      usuario: "Caja",
+      accion: "Comprobante emitido",
+      detalle: `${tipo} ${cp.serie}-${String(corrNum).padStart(6, "0")} · S/ ${Number(total).toFixed(2)}`,
+      cuando: Date.now()
+    });
     at.estado = "CERRADA";
     at.cerradaEn = Date.now();
     return cp;
@@ -1091,12 +1150,20 @@ export async function guardarProducto(p) {
            WHERE id = $7`,
           [p.nombre, p.desc || null, p.cat, p.precio, p.est || "PARRILLA", p.estado || "ACTIVO", p.id]
         );
+        await client.query(
+          `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto editado', $2, now())`,
+          ["Administrador", `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`]
+        );
         return p.id;
       } else {
         const res = await client.query(
           `INSERT INTO producto (nombre, descripcion_corta, categoria_id, precio, estacion, estado)
            VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
           [p.nombre, p.desc || null, p.cat, p.precio, p.est || "PARRILLA", p.estado || "ACTIVO"]
+        );
+        await client.query(
+          `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto creado', $2, now())`,
+          ["Administrador", `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`]
         );
         return res.rows[0].id;
       }
@@ -1107,11 +1174,25 @@ export async function guardarProducto(p) {
     if (p.id) {
       const idx = memState.productos.findIndex(x => x.id === p.id);
       if (idx >= 0) memState.productos[idx] = { ...memState.productos[idx], ...p };
+      memState.auditoria.push({
+        id: memState.auditoria.length + 1,
+        usuario: "Administrador",
+        accion: "Producto editado",
+        detalle: `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`,
+        cuando: Date.now()
+      });
       return p.id;
     } else {
       const maxId = memState.productos.reduce((m, x) => Math.max(m, x.id), 0);
       const newP = { ...p, id: maxId + 1 };
       memState.productos.push(newP);
+      memState.auditoria.push({
+        id: memState.auditoria.length + 1,
+        usuario: "Administrador",
+        accion: "Producto creado",
+        detalle: `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`,
+        cuando: Date.now()
+      });
       return newP.id;
     }
   }
@@ -1124,9 +1205,17 @@ export async function eliminarProducto(id) {
       const vent = await client.query("SELECT COUNT(*) FROM comanda_item WHERE producto_id = $1", [id]);
       if (parseInt(vent.rows[0].count, 10) > 0) {
         await client.query("UPDATE producto SET estado = 'INACTIVO' WHERE id = $1", [id]);
+        await client.query(
+          `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto archivado', $2, now())`,
+          ["Administrador", `Producto #${id} archivado`]
+        );
         return "ARCHIVADO";
       } else {
         await client.query("DELETE FROM producto WHERE id = $1", [id]);
+        await client.query(
+          `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto eliminado', $2, now())`,
+          ["Administrador", `Producto #${id} eliminado`]
+        );
         return "ELIMINADO";
       }
     } finally {
@@ -1145,9 +1234,23 @@ export async function eliminarProducto(id) {
     if (!p) return null;
     if (vendidos > 0) {
       p.estado = "INACTIVO";
+      memState.auditoria.push({
+        id: memState.auditoria.length + 1,
+        usuario: "Administrador",
+        accion: "Producto archivado",
+        detalle: `Producto #${id} (${p.nombre}) archivado`,
+        cuando: Date.now()
+      });
       return "ARCHIVADO";
     } else {
       memState.productos = memState.productos.filter(x => x.id !== id);
+      memState.auditoria.push({
+        id: memState.auditoria.length + 1,
+        usuario: "Administrador",
+        accion: "Producto eliminado",
+        detalle: `Producto #${id} (${p.nombre}) eliminado`,
+        cuando: Date.now()
+      });
       return "ELIMINADO";
     }
   }
@@ -1160,6 +1263,10 @@ export async function resetDatabase() {
       await client.query("TRUNCATE comprobante, comanda_item, comanda, atencion CASCADE");
       await client.query("UPDATE correlativo SET ultimo_numero = 147 WHERE sede_id = 1 AND tipo = 'BOLETA'");
       await client.query("UPDATE correlativo SET ultimo_numero = 62 WHERE sede_id = 2 AND tipo = 'BOLETA'");
+      await client.query(
+        `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Base de datos reiniciada', $2, now())`,
+        ["Administrador", "Reinicio de atenciones, comandas y comprobantes"]
+      );
     } finally {
       client.release();
     }
