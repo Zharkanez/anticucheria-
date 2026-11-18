@@ -481,8 +481,8 @@ export async function initDb() {
       }
       for (const p of PRODUCTOS_BASE) {
         await client.query(
-          "INSERT INTO producto (id, categoria_id, nombre, descripcion_corta, precio, estacion, estado) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-          [p.id, p.cat, p.nombre, p.desc, p.precio, p.est, p.estado]
+          "INSERT INTO producto (id, categoria_id, nombre, descripcion_corta, precio, estacion, estado, imagen_url) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+          [p.id, p.cat, p.nombre, p.desc, p.precio, p.est, p.estado, p.img || null]
         );
       }
       await client.query(`
@@ -496,6 +496,16 @@ export async function initDb() {
         (1, now(), 200), (2, now(), 150);
       `);
       console.log("✓ [PostgreSQL] Semilla completada.");
+    }
+
+    // Bases creadas antes de guardar fotos: completar solo las que están vacías
+    // (si alguien ya puso otra foto, se respeta).
+    for (const p of PRODUCTOS_BASE) {
+      if (!p.img) continue;
+      await client.query(
+        "UPDATE producto SET imagen_url = $1 WHERE id = $2 AND (imagen_url IS NULL OR imagen_url = '')",
+        [p.img, p.id]
+      );
     }
 
     // Las contraseñas solo se siembran cuando la base está vacía (arriba).
@@ -1182,9 +1192,9 @@ export async function guardarProducto(p) {
         return p.id;
       } else {
         const res = await client.query(
-          `INSERT INTO producto (nombre, descripcion_corta, categoria_id, precio, estacion, estado)
-           VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-          [p.nombre, p.desc || null, p.cat, p.precio, p.est || "PARRILLA", p.estado || "ACTIVO"]
+          `INSERT INTO producto (nombre, descripcion_corta, categoria_id, precio, estacion, estado, imagen_url)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+          [p.nombre, p.desc || null, p.cat, p.precio, p.est || "PARRILLA", p.estado || "ACTIVO", p.img || null]
         );
         await client.query(
           `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto creado', $2, now())`,
