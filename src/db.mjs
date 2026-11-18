@@ -1175,16 +1175,44 @@ export async function emitirComprobante({ atencionId, tipo, cliente, pagos, usua
   }
 }
 
+// Acepta una ruta de assets/ o una foto en data URL (JPEG/PNG/WebP) de hasta ~2 MB.
+const MAX_IMG = 2_800_000;
+export function normalizarImagen(img) {
+  if (img === undefined || img === null || img === "") return null;
+  if (typeof img !== "string") throw new Error("Imagen inválida");
+  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(img)) {
+    if (img.length > MAX_IMG) throw new Error("La foto es demasiado grande");
+    return img;
+  }
+  if (/^(assets\/|\/assets\/)[\w\-./]+$/.test(img) && !img.includes("..")) return img;
+  throw new Error("Imagen inválida");
+}
+
 export async function guardarProducto(p) {
   if (isPostgres) {
     const client = await pool.connect();
     try {
+      const img = normalizarImagen(p.img);
       if (p.id) {
-        await client.query(
-          `UPDATE producto SET nombre = $1, descripcion_corta = $2, categoria_id = $3, precio = $4, estacion = $5, estado = $6
-           WHERE id = $7`,
-          [p.nombre, p.desc || null, p.cat, p.precio, p.est || "PARRILLA", p.estado || "ACTIVO", p.id]
+        const upd = await client.query(
+          `UPDATE producto SET nombre = $1, descripcion_corta = $2, categoria_id = $3, precio = $4, estacion = $5, estado = $6, imagen_url = $7
+           WHERE id = $8`,
+          [p.nombre, p.desc || null, p.cat, p.precio, p.est || "PARRILLA", p.estado || "ACTIVO", img, p.id]
         );
+        if (upd.rowCount === 0) {
+          // El navegador asigna el id al crear: si aún no existe, se inserta con ese id.
+          await client.query(
+            `INSERT INTO producto (id, nombre, descripcion_corta, categoria_id, precio, estacion, estado, imagen_url)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            [p.id, p.nombre, p.desc || null, p.cat, p.precio, p.est || "PARRILLA", p.estado || "ACTIVO", img]
+          );
+          await client.query("SELECT setval(pg_get_serial_sequence('producto', 'id'), COALESCE((SELECT MAX(id) FROM producto), 1))");
+          await client.query(
+            `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto creado', $2, now())`,
+            ["Administrador", `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`]
+          );
+          return p.id;
+        }
         await client.query(
           `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto editado', $2, now())`,
           ["Administrador", `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`]
@@ -1194,7 +1222,7 @@ export async function guardarProducto(p) {
         const res = await client.query(
           `INSERT INTO producto (nombre, descripcion_corta, categoria_id, precio, estacion, estado, imagen_url)
            VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-          [p.nombre, p.desc || null, p.cat, p.precio, p.est || "PARRILLA", p.estado || "ACTIVO", p.img || null]
+          [p.nombre, p.desc || null, p.cat, p.precio, p.est || "PARRILLA", p.estado || "ACTIVO", img]
         );
         await client.query(
           `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto creado', $2, now())`,
@@ -1206,9 +1234,11 @@ export async function guardarProducto(p) {
       client.release();
     }
   } else {
+    p = { ...p, img: normalizarImagen(p.img) };
     if (p.id) {
       const idx = memState.productos.findIndex(x => x.id === p.id);
       if (idx >= 0) memState.productos[idx] = { ...memState.productos[idx], ...p };
+      else memState.productos.push({ ...p });
       memState.auditoria.push({
         id: memState.auditoria.length + 1,
         usuario: "Administrador",

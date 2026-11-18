@@ -133,7 +133,7 @@ var API = {
       return a.id + ":" + a.estado + ":" + a.mesaId + "[" + its.join(",") + "]";
     }).join("|");
     var prodStr = (s.productos || []).map(function(p){
-      return p.id + ":" + p.precio + ":" + p.estado;
+      return p.id + ":" + p.precio + ":" + p.estado + ":" + (p.img ? p.img.length + p.img.slice(-12) : "");
     }).join("|");
     var userStr = (s.usuarios || []).map(function(u){
       return u.id + ":" + u.user + ":" + u.rol + ":" + u.sede + ":" + u.activo;
@@ -998,7 +998,9 @@ function tabProd(){
   if(!lista.length) h += '<tr><td colspan="7"><div class="vacio">Ningún producto coincide.</div></td></tr>';
   lista.forEach(function(p){
     var v = vecesVendido(p.id);
-    h += '<tr><td><b>'+esc(p.nombre)+'</b><br><span class="muted" style="font-size:12.5px">'+esc(p.desc||"")+'</span></td>'+
+    h += '<tr><td><div style="display:flex; gap:10px; align-items:center">'+
+        (p.img?'<img class="mini-foto" src="'+esc(p.img)+'" alt="">':'<div class="mini-foto sin">—</div>')+
+        '<div><b>'+esc(p.nombre)+'</b><br><span class="muted" style="font-size:12.5px">'+esc(p.desc||"")+'</span></div></div></td>'+
       '<td>'+esc(catNombre(p.cat))+'</td>'+
       '<td class="num"><b>'+sol(p.precio)+'</b></td><td>'+p.est+'</td>'+
       '<td class="num">'+v+'</td>'+
@@ -1326,6 +1328,37 @@ function modalComprobante(cpId){
   el("cpX").addEventListener("click", cerrarModal);
 }
 
+// Reduce la foto en el navegador (lado mayor <= max px) y la devuelve como data URL JPEG,
+// lista para guardarse en la columna producto.imagen_url.
+function reducirFoto(file, max, calidad){
+  return new Promise(function(resolve, reject){
+    var lector = new FileReader();
+    lector.onerror = reject;
+    lector.onload = function(){
+      var img = new Image();
+      img.onerror = reject;
+      img.onload = function(){
+        var k = Math.min(1, max / Math.max(img.width, img.height));
+        var w = Math.max(1, Math.round(img.width*k)), h = Math.max(1, Math.round(img.height*k));
+        var cv = document.createElement("canvas");
+        cv.width = w; cv.height = h;
+        var cx = cv.getContext("2d");
+        cx.fillStyle = "#fff"; cx.fillRect(0, 0, w, h); // fondo blanco para PNG transparentes
+        cx.drawImage(img, 0, 0, w, h);
+        resolve(cv.toDataURL("image/jpeg", calidad));
+      };
+      img.src = lector.result;
+    };
+    lector.readAsDataURL(file);
+  });
+}
+
+function guardarProdServidor(p){
+  API.guardarProducto(p).then(function(r){
+    if(!r && API.isPostgres) toast("No se guardó en la base de datos", "Revisa la conexión e inténtalo de nuevo.", true);
+  });
+}
+
 function modalProducto(pid){
   var p = pid ? prod(pid) : null;
   var nuevo = !p;
@@ -1347,6 +1380,15 @@ function modalProducto(pid){
     '<label><input type="radio" name="pEst" value="COCINA"'+((p&&p.est==="COCINA")?" checked":"")+'> Cocina</label>'+
     '<label><input type="radio" name="pEst" value="BARRA"'+((p&&p.est==="BARRA")?" checked":"")+'> Barra (no pasa por cocina)</label>'+
     '</div></div>';
+  c += '<div class="f-row"><label>Foto del producto</label>'+
+    '<div class="foto-prod">'+
+      '<div class="foto-prev" id="pFotoPrev">'+(p&&p.img?'<img src="'+esc(p.img)+'" alt="">':'<span>Sin foto</span>')+'</div>'+
+      '<div class="foto-acc">'+
+        '<label class="btn o sm" for="pFoto" style="cursor:pointer">'+(p&&p.img?"Cambiar foto":"Subir foto")+'</label>'+
+        '<input id="pFoto" type="file" accept="image/jpeg,image/png,image/webp" style="display:none">'+
+        '<button class="btn o sm" type="button" id="pFotoQuitar"'+(p&&p.img?'':' style="display:none"')+'>Quitar foto</button>'+
+        '<div class="muted" style="font-size:12.5px">JPG, PNG o WebP. Se reduce automáticamente.</div>'+
+      '</div></div></div>';
   c += '<div class="f-row"><label>Tiempo objetivo en minutos</label><input id="pMin" type="number" min="1" max="90" value="'+(p?p.min:14)+'"></div>';
   c += '<div class="aviso" style="background:var(--verde-2); border-color:#B7E0CD; color:#0B5C42">'+
     'Sin precio, el producto se guarda como <b>archivado</b> y no se puede vender hasta que le pongas uno.</div>';
@@ -1357,7 +1399,30 @@ function modalProducto(pid){
   el("pCat").addEventListener("change", function(){
     el("rowCatNueva").style.display = this.value==="nueva" ? "block" : "none";
   });
+  var foto = p ? (p.img||null) : null, fotoCargando = false;
+  function pintarFoto(){
+    el("pFotoPrev").innerHTML = foto ? '<img src="'+esc(foto)+'" alt="">' : '<span>Sin foto</span>';
+    el("pFotoQuitar").style.display = foto ? "" : "none";
+    document.querySelector('label[for="pFoto"]').textContent = foto ? "Cambiar foto" : "Subir foto";
+  }
+  el("pFoto").addEventListener("change", function(){
+    var f = this.files && this.files[0];
+    this.value = "";
+    if(!f) return;
+    if(!/^image\/(jpeg|png|webp)$/.test(f.type)){ toast("Formato no válido","Usa una foto JPG, PNG o WebP.",true); return; }
+    if(f.size > 15*1024*1024){ toast("Foto muy pesada","Elige una foto de menos de 15 MB.",true); return; }
+    fotoCargando = true;
+    el("pFotoPrev").innerHTML = '<span>Procesando…</span>';
+    reducirFoto(f, 800, 0.82).then(function(url){
+      foto = url; fotoCargando = false; pintarFoto();
+    }).catch(function(){
+      fotoCargando = false; pintarFoto();
+      toast("No se pudo leer la foto","Prueba con otra imagen.",true);
+    });
+  });
+  el("pFotoQuitar").addEventListener("click", function(){ foto = null; pintarFoto(); });
   el("prOk").addEventListener("click", function(){
+    if(fotoCargando){ toast("Espera un momento","La foto aún se está procesando.",true); return; }
     var nom = el("pNom").value.trim();
     if(!nom){ el("pNom").focus(); toast("Falta el nombre","Todo producto necesita un nombre.",true); return; }
     var catSel = el("pCat").value, catId;
@@ -1376,18 +1441,18 @@ function modalProducto(pid){
     if(nuevo){
       var id = Math.max.apply(null, S.productos.map(function(x){return x.id;}))+1;
       var newP = {id:id, cat:catId, nombre:nom, desc:el("pDesc").value.trim(),
-        precio:precio, est:est, min:min, estado: D.estadoSegunPrecio(precio, "ACTIVO")};
+        precio:precio, est:est, min:min, img:foto, estado: D.estadoSegunPrecio(precio, "ACTIVO")};
       S.productos.push(newP);
-      API.guardarProducto(newP);
+      guardarProdServidor(newP);
       auditar("Producto creado", nom+(precio===null?" (sin precio, archivado)":" · "+sol(precio)));
       toast("Producto creado", nom + (precio===null?" · queda archivado hasta que tenga precio":""));
     } else {
       var antes = p.nombre+" · "+(p.precio===null?"sin precio":sol(p.precio));
       p.nombre = nom; p.desc = el("pDesc").value.trim(); p.cat = catId;
-      p.precio = precio; p.est = est; p.min = min;
+      p.precio = precio; p.est = est; p.min = min; p.img = foto;
       if(precio===null && p.estado!=="INACTIVO") p.estado = "INACTIVO";
       p.estado = D.estadoSegunPrecio(precio, p.estado);
-      API.guardarProducto(p);
+      guardarProdServidor(p);
       auditar("Producto editado", antes+" → "+nom+" · "+(precio===null?"sin precio":sol(precio)));
       toast("Guardado", nom);
     }

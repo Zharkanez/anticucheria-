@@ -51,7 +51,13 @@ export function broadcastEvent(event, data) {
 async function leerJson(req) {
   return new Promise((resolve, reject) => {
     let body = "";
-    req.on("data", chunk => (body += chunk));
+    req.on("data", chunk => {
+      body += chunk;
+      if (body.length > 4_000_000) { // tope por petición (fotos incluidas)
+        reject(new Error("Petición demasiado grande"));
+        req.destroy();
+      }
+    });
     req.on("end", () => {
       try {
         resolve(body ? JSON.parse(body) : {});
@@ -266,10 +272,12 @@ export async function handleApiRequest(req, res) {
     try {
       const body = await leerJson(req);
       const id = await guardarProducto(body);
-      broadcastEvent("producto_actualizado", { id, ...body });
+      const { img, ...resto } = body; // la foto no viaja por el canal de eventos
+      broadcastEvent("producto_actualizado", { id, ...resto, conFoto: !!img });
       sendJson(res, 201, { ok: true, id });
     } catch (err) {
-      sendError(res, err);
+      if (/imagen|foto|demasiado grande/i.test(err.message)) sendJson(res, 400, { error: err.message });
+      else sendError(res, err);
     }
     return true;
   }
