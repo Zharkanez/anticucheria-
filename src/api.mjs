@@ -18,6 +18,21 @@ import {
   SEDES_BASE,
   PRODUCTOS_BASE
 } from "./db.mjs";
+import { crearToken, sesionDe } from "./auth.mjs";
+
+// Quién puede hacer qué (alineado con PERMISOS de public/js/dominio.js)
+const TODOS = ["ADMIN", "CAJA", "MOZO", "COCINA"];
+const PERMISO = {
+  abrirAtencion: ["ADMIN", "MOZO"],
+  comanda:       ["ADMIN", "MOZO"],
+  moverItems:    ["ADMIN", "MOZO", "COCINA"],
+  anular:        ["ADMIN", "MOZO"],
+  precios:       ["ADMIN", "CAJA"],
+  cobrar:        ["ADMIN", "CAJA"],
+  productos:     ["ADMIN"],
+  usuarios:      ["ADMIN"],
+  reset:         ["ADMIN"],
+};
 
 // Lista de clientes SSE conectados (mozos, cocina, admin)
 const sseClients = new Set();
@@ -46,6 +61,11 @@ async function leerJson(req) {
     });
     req.on("error", reject);
   });
+}
+
+function sendError(res, err) {
+  console.error("[API]", err && err.message);
+  sendJson(res, 500, { error: "Error interno del servidor" });
 }
 
 function sendJson(res, statusCode, data) {
@@ -83,23 +103,6 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  // 2. Eventos en Tiempo Real (Server-Sent Events)
-  if (ruta === "/api/events" && metodo === "GET") {
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      "Connection": "keep-alive",
-      "Access-Control-Allow-Origin": "*"
-    });
-    res.write("data: connected\n\n");
-    sseClients.add(res);
-
-    req.on("close", () => {
-      sseClients.delete(res);
-    });
-    return true;
-  }
-
   // 3. Autenticación
   if (ruta === "/api/auth/login" && metodo === "POST") {
     try {
@@ -109,21 +112,9 @@ export async function handleApiRequest(req, res) {
         sendJson(res, 401, { error: "Usuario o contraseña incorrectos" });
         return true;
       }
-      sendJson(res, 200, { ok: true, user: u });
+      sendJson(res, 200, { ok: true, user: u, token: crearToken(u) });
     } catch (err) {
       sendJson(res, 400, { error: err.message });
-    }
-    return true;
-  }
-
-  // 4. Obtener Estado Completo
-  if (ruta === "/api/estado" && metodo === "GET") {
-    try {
-      const sede = url.searchParams.get("sede") ? parseInt(url.searchParams.get("sede"), 10) : null;
-      const estado = await getEstado(sede);
-      sendJson(res, 200, { ok: true, s: estado, isPostgres });
-    } catch (err) {
-      sendJson(res, 500, { error: err.message });
     }
     return true;
   }
@@ -141,119 +132,170 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
+  // ── A partir de aquí todo exige sesión iniciada ──
+  if (!ruta.startsWith("/api/")) return false;
+  const sesion = sesionDe(req, url);
+  if (!sesion) {
+    sendJson(res, 401, { error: "Sesión requerida" });
+    return true;
+  }
+  const permite = (accion) => {
+    if ((PERMISO[accion] || TODOS).includes(sesion.rol)) return true;
+    sendJson(res, 403, { error: "No tienes permiso para esta acción" });
+    return false;
+  };
+
+  // 2. Eventos en Tiempo Real (Server-Sent Events)
+  if (ruta === "/api/events" && metodo === "GET") {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      "Connection": "keep-alive",
+      "Access-Control-Allow-Origin": "*"
+    });
+    res.write("data: connected\n\n");
+    sseClients.add(res);
+
+    req.on("close", () => {
+      sseClients.delete(res);
+    });
+    return true;
+  }
+
+  // 4. Obtener Estado Completo
+  if (ruta === "/api/estado" && metodo === "GET") {
+    try {
+      const sede = url.searchParams.get("sede") ? parseInt(url.searchParams.get("sede"), 10) : null;
+      const estado = await getEstado(sede);
+      sendJson(res, 200, { ok: true, s: estado, isPostgres });
+    } catch (err) {
+      sendError(res, err);
+    }
+    return true;
+  }
+
   // 6. Abrir Atención (Mesa o Llevar)
   if (ruta === "/api/atenciones" && metodo === "POST") {
+    if (!permite("abrirAtencion")) return true;
     try {
       const body = await leerJson(req);
       const atencionId = await abrirAtencion(body);
       broadcastEvent("atencion_abierta", { id: atencionId, ...body });
       sendJson(res, 201, { ok: true, id: atencionId });
     } catch (err) {
-      sendJson(res, 500, { error: err.message });
+      sendError(res, err);
     }
     return true;
   }
 
   // 7. Agregar Comanda (Enviar a Cocina)
   if (ruta.startsWith("/api/atenciones/") && ruta.endsWith("/comandas") && metodo === "POST") {
+    if (!permite("comanda")) return true;
     try {
       const parts = ruta.split("/");
       const atencionId = parseInt(parts[3], 10);
       const body = await leerJson(req);
-      const resultado = await agregarComanda({ atencionId, lineas: body.lineas, usuarioId: body.usuarioId });
+      const resultado = await agregarComanda({ atencionId, lineas: body.lineas, usuarioId: sesion.id });
       broadcastEvent("comanda_agregada", { atencionId, resultado });
       sendJson(res, 201, { ok: true, resultado });
     } catch (err) {
-      sendJson(res, 500, { error: err.message });
+      sendError(res, err);
     }
     return true;
   }
 
   // 8. Mover Estados de Items (Cocina / Mozo)
   if (ruta === "/api/items/estado" && (metodo === "POST" || metodo === "PATCH")) {
+    if (!permite("moverItems")) return true;
     try {
       const { ids, nuevoEstado } = await leerJson(req);
       await moverItems({ ids, nuevoEstado });
       broadcastEvent("items_actualizados", { ids, nuevoEstado });
       sendJson(res, 200, { ok: true });
     } catch (err) {
-      sendJson(res, 500, { error: err.message });
+      sendError(res, err);
     }
     return true;
   }
 
   // 9. Anular Ítem
   if (ruta === "/api/items/anular" && metodo === "POST") {
+    if (!permite("anular")) return true;
     try {
-      const { id, motivo, usuario } = await leerJson(req);
-      await anularItem({ id, motivo, usuario });
+      const { id, motivo } = await leerJson(req);
+      await anularItem({ id, motivo, usuario: sesion.nombre });
       broadcastEvent("item_anulado", { id, motivo });
       sendJson(res, 200, { ok: true });
     } catch (err) {
-      sendJson(res, 500, { error: err.message });
+      sendError(res, err);
     }
     return true;
   }
 
   // 10. Asignar Precios (Fuera de carta)
   if (ruta === "/api/items/precios" && metodo === "POST") {
+    if (!permite("precios")) return true;
     try {
-      const { precios, usuario } = await leerJson(req);
-      await asignarPrecios({ precios, usuario });
+      const { precios } = await leerJson(req);
+      await asignarPrecios({ precios, usuario: sesion.nombre });
       broadcastEvent("precios_asignados", { precios });
       sendJson(res, 200, { ok: true });
     } catch (err) {
-      sendJson(res, 500, { error: err.message });
+      sendError(res, err);
     }
     return true;
   }
 
   // 11. Cobrar y Emitir Comprobante
   if (ruta === "/api/comprobantes" && metodo === "POST") {
+    if (!permite("cobrar")) return true;
     try {
       const body = await leerJson(req);
-      const cp = await emitirComprobante(body);
+      const cp = await emitirComprobante({ ...body, usuarioId: sesion.id });
       broadcastEvent("comprobante_emitido", cp);
       sendJson(res, 201, { ok: true, comprobante: cp });
     } catch (err) {
-      sendJson(res, 500, { error: err.message });
+      sendError(res, err);
     }
     return true;
   }
 
   // 12. Productos (Crear / Editar / Eliminar)
   if (ruta === "/api/productos" && metodo === "POST") {
+    if (!permite("productos")) return true;
     try {
       const body = await leerJson(req);
       const id = await guardarProducto(body);
       broadcastEvent("producto_actualizado", { id, ...body });
       sendJson(res, 201, { ok: true, id });
     } catch (err) {
-      sendJson(res, 500, { error: err.message });
+      sendError(res, err);
     }
     return true;
   }
 
   if (ruta.startsWith("/api/productos/") && metodo === "DELETE") {
+    if (!permite("productos")) return true;
     try {
       const id = parseInt(ruta.split("/")[3], 10);
       const resAccion = await eliminarProducto(id);
       broadcastEvent("producto_eliminado", { id, accion: resAccion });
       sendJson(res, 200, { ok: true, accion: resAccion });
     } catch (err) {
-      sendJson(res, 500, { error: err.message });
+      sendError(res, err);
     }
     return true;
   }
 
   // 13. Reiniciar Datos
   if (ruta === "/api/reset" && metodo === "POST") {
+    if (!permite("reset")) return true;
     try {
       await resetDatabase();
       broadcastEvent("base_reiniciada", {});
       sendJson(res, 200, { ok: true });
     } catch (err) {
-      sendJson(res, 500, { error: err.message });
+      sendError(res, err);
     }
     return true;
   }
@@ -261,21 +303,22 @@ export async function handleApiRequest(req, res) {
   // 14. Registrar Auditoría
   if (ruta === "/api/auditoria" && metodo === "POST") {
     try {
-      const { accion, detalle, usuario } = await leerJson(req);
-      const reg = await registrarAuditoria({ accion, detalle, usuario });
+      const { accion, detalle } = await leerJson(req);
+      const reg = await registrarAuditoria({ accion, detalle, usuario: sesion.nombre });
       broadcastEvent("auditoria_registrada", reg);
       sendJson(res, 201, { ok: true, auditoria: reg });
     } catch (err) {
-      sendJson(res, 500, { error: err.message });
+      sendError(res, err);
     }
     return true;
   }
 
   // 15. Gestión de Cuentas y Personal (Admin)
   if (ruta === "/api/usuarios" && metodo === "POST") {
+    if (!permite("usuarios")) return true;
     try {
       const body = await leerJson(req);
-      const resUser = await guardarUsuario(body);
+      const resUser = await guardarUsuario({ ...body, adminUser: sesion.nombre });
       broadcastEvent("usuario_actualizado", resUser);
       sendJson(res, body.id ? 200 : 201, { ok: true, user: resUser });
     } catch (err) {
@@ -285,11 +328,12 @@ export async function handleApiRequest(req, res) {
   }
 
   if (ruta.startsWith("/api/usuarios/") && ruta.endsWith("/password") && metodo === "POST") {
+    if (!permite("usuarios")) return true;
     try {
       const parts = ruta.split("/");
       const id = parseInt(parts[3], 10);
       const body = await leerJson(req);
-      const resPass = await cambiarPasswordUsuario({ id, ...body });
+      const resPass = await cambiarPasswordUsuario({ id, password: body.password, adminUser: sesion.nombre });
       broadcastEvent("usuario_actualizado", { id });
       sendJson(res, 200, resPass);
     } catch (err) {
@@ -299,12 +343,15 @@ export async function handleApiRequest(req, res) {
   }
 
   if (ruta.startsWith("/api/usuarios/") && metodo === "DELETE") {
+    if (!permite("usuarios")) return true;
     try {
       const parts = ruta.split("/");
       const id = parseInt(parts[3], 10);
-      const body = await leerJson(req).catch(() => ({}));
-      const adminUser = url.searchParams.get("admin") || body.adminUser;
-      const resDel = await eliminarUsuario({ id, adminUser });
+      if (id === Number(sesion.id)) {
+        sendJson(res, 400, { error: "No puedes eliminar tu propia cuenta" });
+        return true;
+      }
+      const resDel = await eliminarUsuario({ id, adminUser: sesion.nombre });
       broadcastEvent("usuario_eliminado", resDel);
       sendJson(res, 200, resDel);
     } catch (err) {

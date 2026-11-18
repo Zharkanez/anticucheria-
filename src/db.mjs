@@ -462,8 +462,12 @@ export async function initDb() {
       ]) {
         await client.query("INSERT INTO rol (id, codigo, nombre) VALUES ($1, $2, $3)", [r.id, r.codigo, r.nombre]);
       }
+      const claveAdminInicial = process.env.ADMIN_PASSWORD
+        ? await argon2.hash(process.env.ADMIN_PASSWORD)
+        : null;
       for (const u of USUARIOS_BASE) {
         const rolId = u.rol === "ADMIN" ? 1 : u.rol === "CAJA" ? 2 : u.rol === "MOZO" ? 3 : 4;
+        if (u.user === "admin" && claveAdminInicial) u.clave = claveAdminInicial;
         await client.query(
           "INSERT INTO usuario (id, sede_id, rol_id, nombres, apellidos, username, password_hash) VALUES ($1, $2, $3, $4, $5, $6, $7)",
           [u.id, u.sede, rolId, u.nombre, "Cecis", u.user, u.clave]
@@ -494,10 +498,8 @@ export async function initDb() {
       console.log("✓ [PostgreSQL] Semilla completada.");
     }
 
-    // Asegurar que los hashes de contraseñas de usuarios maestros estén al día
-    for (const u of USUARIOS_BASE) {
-      await client.query("UPDATE usuario SET password_hash = $1 WHERE username = $2", [u.clave, u.user]);
-    }
+    // Las contraseñas solo se siembran cuando la base está vacía (arriba).
+    // Nunca se sobrescriben al arrancar: así un cambio hecho desde Admin se respeta.
 
     // Asegurar que exista al menos un evento en la tabla de auditoría
     const checkAud = await client.query("SELECT COUNT(*) FROM auditoria");
@@ -723,12 +725,7 @@ export async function getEstado(sedeFiltro = null) {
 // Verificación de credenciales
 export async function autenticarUsuario(username, password) {
   if (!username || !password) return null;
-  let uLower = username.toLowerCase().trim();
-  if (uLower === "administrador") uLower = "admin";
-  if (uLower === "mozo") uLower = "mozo1";
-  if (uLower === "cocina") uLower = "cocina1";
-
-  const pLower = password.toLowerCase().trim();
+  const uLower = String(username).toLowerCase().trim();
 
   if (isPostgres) {
     try {
@@ -747,25 +744,6 @@ export async function autenticarUsuario(username, password) {
       } catch (err) {
         valid = false;
       }
-      if (!valid) {
-        const u = user.user.toLowerCase();
-        if (
-          user.password_hash === password ||
-          u === pLower ||
-          pLower === u + "123" ||
-          pLower === "123456" ||
-          (u === "admin" && (pLower === "admin" || pLower === "admin123" || pLower === "administrador")) ||
-          (u.startsWith("mozo") && (pLower === "mozo" || pLower === "mozo123" || pLower === "mozo1")) ||
-          (u.startsWith("cocina") && (pLower === "cocina" || pLower === "cocina123" || pLower === "cocina1")) ||
-          (u === "cecis" && (pLower === "cecis" || pLower === "cecis123")) ||
-          (u === "caja" && (pLower === "caja" || pLower === "caja123"))
-        ) {
-          valid = true;
-          argon2.hash(password).then(newHash => {
-            pool.query("UPDATE usuario SET password_hash = $1 WHERE id = $2", [newHash, user.id]).catch(() => {});
-          });
-        }
-      }
       if (!valid) return null;
       return {
         id: Number(user.id),
@@ -776,11 +754,13 @@ export async function autenticarUsuario(username, password) {
         multi: user.rol === "ADMIN" || user.rol === "CAJA"
       };
     } catch (e) {
-      console.warn("Fallo autenticación Postgres, usando fallback:", e.message);
+      // Con PostgreSQL activo nunca se cae a los usuarios de prueba en memoria
+      console.error("Fallo autenticación Postgres:", e.message);
+      return null;
     }
   }
 
-  // Fallback memoria
+  // Modo local (sin DATABASE_URL)
   const listaU = (memState && memState.usuarios) ? memState.usuarios : USUARIOS_BASE;
   const u = listaU.find(x => x.user.toLowerCase() === uLower && x.activo !== false);
   if (!u) return null;
@@ -789,22 +769,6 @@ export async function autenticarUsuario(username, password) {
     valid = await argon2.verify(u.clave, password);
   } catch (err) {
     valid = false;
-  }
-  if (!valid) {
-    const un = u.user.toLowerCase();
-    if (
-      u.clave === password ||
-      un === pLower ||
-      pLower === un + "123" ||
-      pLower === "123456" ||
-      (un === "admin" && (pLower === "admin" || pLower === "admin123" || pLower === "administrador")) ||
-      (un.startsWith("mozo") && (pLower === "mozo" || pLower === "mozo123" || pLower === "mozo1")) ||
-      (un.startsWith("cocina") && (pLower === "cocina" || pLower === "cocina123" || pLower === "cocina1")) ||
-      (un === "cecis" && (pLower === "cecis" || pLower === "cecis123")) ||
-      (un === "caja" && (pLower === "caja" || pLower === "caja123"))
-    ) {
-      valid = true;
-    }
   }
   if (!valid) return null;
   return {

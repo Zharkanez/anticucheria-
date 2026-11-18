@@ -34,12 +34,12 @@ var PRODUCTOS = [
   {id:18, cat:5, nombre:"Porción de papa",      desc:"Papa dorada",       precio:5,  est:"COCINA", min:6}
 ];
 var USUARIOS = [
-  {id:1, user:"admin",  clave:"admin",  nombre:"Cecilia", rol:"ADMIN",  sede:1, multi:true},
-  {id:3, user:"mozo1",  clave:"mozo1",  nombre:"Carlos",  rol:"MOZO",   sede:1},
-  {id:4, user:"mozo2",  clave:"mozo2",  nombre:"Ana",     rol:"MOZO",   sede:1},
-  {id:5, user:"cocina1",clave:"cocina1",nombre:"Parrilla",rol:"COCINA", sede:1},
-  {id:7, user:"mozo3",  clave:"mozo3",  nombre:"Luis",    rol:"MOZO",   sede:2},
-  {id:8, user:"cocina2",clave:"cocina2",nombre:"Parrilla",rol:"COCINA", sede:2}
+  {id:1, user:"admin",  nombre:"Cecilia", rol:"ADMIN",  sede:1, multi:true},
+  {id:3, user:"mozo1",  nombre:"Carlos",  rol:"MOZO",   sede:1},
+  {id:4, user:"mozo2",  nombre:"Ana",     rol:"MOZO",   sede:1},
+  {id:5, user:"cocina1",nombre:"Parrilla",rol:"COCINA", sede:1},
+  {id:7, user:"mozo3",  nombre:"Luis",    rol:"MOZO",   sede:2},
+  {id:8, user:"cocina2",nombre:"Parrilla",rol:"COCINA", sede:2}
 ];
 var METODOS = ["Efectivo","Yape","Plin","Tarjeta","Transferencia"];
 
@@ -56,7 +56,10 @@ var S = null, seq = {at:1, it:1, cp:1};
 var LS = "cecis_sistema_v2";
 
 /* ══════════════════ CAPA DE API Y BASE DE DATOS DINÁMICA ══════════════════ */
+var SES_KEY = "cecis_sesion";
 var API = {
+  token: null,
+  _es: null,
   activo: false,
   isPostgres: false,
   _bloqueadoHasta: 0,
@@ -70,11 +73,16 @@ var API = {
   async req(url, metodo, body) {
     try {
       var opt = { method: metodo || "GET", headers: {} };
+      if (this.token) opt.headers["Authorization"] = "Bearer " + this.token;
       if (body) {
         opt.headers["Content-Type"] = "application/json";
         opt.body = JSON.stringify(body);
       }
       var res = await fetch(url, opt);
+      if (res.status === 401 && this.token && url !== "/api/auth/login") {
+        cerrarSesion("Tu sesión expiró. Vuelve a iniciar sesión.");
+        return null;
+      }
       if (!res.ok) return null;
       return await res.json();
     } catch (e) {
@@ -82,9 +90,21 @@ var API = {
     }
   },
   async login(user, password) {
-    return await this.req("/api/auth/login", "POST", { user: user, password: password });
+    var r = await this.req("/api/auth/login", "POST", { user: user, password: password });
+    if (r && r.ok && r.token) {
+      this.token = r.token;
+      try { sessionStorage.setItem(SES_KEY, JSON.stringify({ token: r.token, user: r.user })); } catch(e) {}
+    }
+    return r;
+  },
+  olvidarSesion() {
+    this.token = null;
+    this._ultimoHash = "";
+    if (this._es) { try { this._es.close(); } catch(e) {} this._es = null; }
+    try { sessionStorage.removeItem(SES_KEY); } catch(e) {}
   },
   async sincronizar(forzar) {
+    if (!this.token) return;
     if (!forzar && this.estaBloqueado()) return;
     var data = await this.req("/api/estado");
     if (!forzar && this.estaBloqueado()) return;
@@ -188,10 +208,11 @@ var API = {
     return await this.req("/api/reset", "POST");
   },
   iniciarSSE() {
-    if (typeof EventSource === "undefined") return;
+    if (typeof EventSource === "undefined" || !this.token || this._es) return;
     try {
       var self = this;
-      var es = new EventSource("/api/events");
+      var es = new EventSource("/api/events?token=" + encodeURIComponent(this.token));
+      this._es = es;
       es.onmessage = function() {
         if (!self.estaBloqueado()) self.sincronizar(false);
       };
@@ -526,6 +547,7 @@ function login(user){
   render();
 }
 function salir(){
+  API.olvidarSesion();
   V.user=null;
   var dw = el("demoWho"); if(dw) dw.textContent="sin sesión";
   render();
@@ -541,6 +563,12 @@ function render(){
   else { app.innerHTML = vAdmin(); }
   enlazar();
   guardar();
+}
+
+function cerrarSesion(motivo){
+  if(!V.user) { API.olvidarSesion(); return; }
+  salir();
+  if(motivo) toast("Sesión cerrada", motivo, true);
 }
 
 /* ── login ── */
@@ -559,17 +587,14 @@ function enlazarLogin(){
     e.preventDefault();
     var us = el("iUser").value.trim().toLowerCase(), cl = el("iPass").value;
     var apiRes = await API.login(us, cl);
-    if(apiRes && apiRes.ok && apiRes.user){
+    if(apiRes && apiRes.ok && apiRes.user && apiRes.token){
       login(apiRes.user);
+      await API.sincronizar(true);
+      API.iniciarSSE();
       return;
     }
-    var u = USUARIOS.filter(function(x){ return x.user===us; })[0];
-    if(!u || u.clave !== cl){
-      el("errL").textContent = "Usuario o contraseña incorrectos.";
-      el("iPass").value = ""; el("iPass").focus();
-      return;
-    }
-    login(u);
+    el("errL").textContent = "Usuario o contraseña incorrectos.";
+    el("iPass").value = ""; el("iPass").focus();
   });
 }
 
@@ -1810,18 +1835,19 @@ if(dDemo){
       }
       return;
     }
-    var rol = b.dataset.rol; if(!rol) return;
-    var u = USUARIOS.filter(function(x){ return x.rol===rol && (x.sede===V.sede || x.multi); })[0]
-         || USUARIOS.filter(function(x){ return x.rol===rol; })[0];
-    login(u);
   });
 }
 
 S = nuevoEstado();
+// Si ya había una sesión en esta pestaña, se retoma (el servidor vuelve a validar el token)
+try{
+  var ses = JSON.parse(sessionStorage.getItem(SES_KEY) || "null");
+  if(ses && ses.token && ses.user){ API.token = ses.token; login(ses.user); }
+}catch(e){}
 render();
-API.sincronizar(true).then(function(){
-  API.iniciarSSE();
-});
+if(API.token){
+  API.sincronizar(true).then(function(){ API.iniciarSSE(); });
+}
 setInterval(function(){
   if(V.user && (V.vista==="cocina"||V.vista==="salon"||V.vista==="admin")){
     API.sincronizar(false);

@@ -60,12 +60,12 @@ test.describe("Datos de la maqueta", () => {
     assert.equal(/USUARIOS/.test(FUENTE) && /"CAJA"/.test(bloque("USUARIOS")), false);
   });
 
-  test("cada usuario de prueba tiene contraseña y sede válida", () => {
+  test("cada usuario de prueba tiene sede válida y su contraseña NO viaja al navegador", () => {
     const filas = [...bloque("USUARIOS").matchAll(/\{[^}]*\}/g)].map((m) => m[0]);
     assert.equal(filas.length, usuarios.length);
     for (const f of filas) {
       assert.match(f, /user:\s*"[a-z0-9]+"/, "usuario sin nombre de acceso: " + f);
-      assert.match(f, /clave:\s*"[a-z0-9]+"/, "usuario sin contraseña: " + f);
+      assert.doesNotMatch(f, /clave\s*:/, "contraseña expuesta en el código del navegador: " + f);
       assert.match(f, /rol:\s*"(ADMIN|MOZO|COCINA)"/, "rol inválido: " + f);
       assert.match(f, /sede:\s*[12]/, "sede inválida: " + f);
     }

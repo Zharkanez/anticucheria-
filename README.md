@@ -68,7 +68,7 @@ Los tres módulos son independientes: puedes tocar el CSS de la landing sin ries
 |---|---|
 | `npm start` | Levanta el servidor en modo producción |
 | `npm run dev` | Levanta el servidor de desarrollo en el puerto 5173 |
-| `npm test` | Corre las 54 pruebas automatizadas (dominio + datos + API) |
+| `npm test` | Corre las 67 pruebas automatizadas (dominio + datos + API + seguridad) |
 | `npm run build` | Genera `dist/` con cada página en **un solo archivo** |
 | `npm run db:up` | Levanta PostgreSQL local con Docker |
 | `npm run db:sql` | Abre `psql` dentro del contenedor |
@@ -134,18 +134,26 @@ El proyecto incluye configuración lista para desplegar en cualquier plataforma 
 
 Abre `sistema.html`. Trae cargada una noche de trabajo y un mes de historial de ventas.
 
-Entras con usuario y contraseña (las contraseñas ya están protegidas con **Argon2id** de forma segura). Debajo del formulario tienes la lista de usuarios de prueba: **haz clic en cualquiera y se llenan solos los dos campos**.
+Entras con usuario y contraseña. Las contraseñas se guardan con **Argon2id** y, al entrar, el servidor entrega una **sesión firmada** (válida 12 horas) que acompaña cada llamada a la API. Sin sesión, la API no responde nada salvo `/api/health`, `/api/landing` y el login; y cada acción revisa el rol (un mozo no puede cobrar, borrar productos ni crear usuarios).
+
+**Usuarios de prueba (solo cuando la base se crea por primera vez):**
 
 | Usuario | Contraseña | Rol | Sede |
 |---|---|---|---|
 | `admin` | `admin` | Administración — ve y cambia entre las dos sedes | Ambas |
-| `mozo1` | `mozo1` | Mozo | Sáenz Peña |
-| `mozo2` | `mozo2` | Mozo | Sáenz Peña |
+| `mozo1` / `mozo2` | igual al usuario | Mozo | Sáenz Peña |
 | `cocina1` | `cocina1` | Cocina | Sáenz Peña |
 | `mozo3` | `mozo3` | Mozo | Fernandini |
 | `cocina2` | `cocina2` | Cocina | Fernandini |
 
-> Los usuarios cuentan con hash Argon2id real y validación criptográfica en backend.
+> ⚠️ **En producción cambia todas estas contraseñas** desde Admin → Personal apenas despliegues. El servidor ya no las vuelve a poner al reiniciar, así que el cambio se respeta. Para una base nueva puedes definir `ADMIN_PASSWORD` y el admin nacerá con esa clave.
+
+### Variables de entorno de seguridad
+
+| Variable | Para qué |
+|---|---|
+| `SESSION_SECRET` | Firma las sesiones. Ponla en Railway; si falta, todos deben volver a entrar tras cada reinicio. |
+| `ADMIN_PASSWORD` | Opcional. Clave del admin solo al crear la base por primera vez. |
 
 Ya no hay rol de Caja: caja y administración son la misma persona, así que cobrar, ver comprobantes y administrar la carta viven todos dentro de **Admin**.
 
