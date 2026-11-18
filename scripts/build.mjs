@@ -28,12 +28,14 @@ async function empaquetar(pagina) {
 
   // CSS
   for (const m of [...html.matchAll(/<link rel="stylesheet" href="(css\/[^"]+)">/g)]) {
-    const css = await readFile(join(PUB, m[1]), "utf8");
+    const fileRel = m[1].split("?")[0];
+    const css = await readFile(join(PUB, fileRel), "utf8");
     html = html.replace(m[0], `<style>\n${css}\n</style>`);
   }
   // JS
   for (const m of [...html.matchAll(/<script src="(js\/[^"]+)"><\/script>/g)]) {
-    const js = await readFile(join(PUB, m[1]), "utf8");
+    const fileRel = m[1].split("?")[0];
+    const js = await readFile(join(PUB, fileRel), "utf8");
     html = html.replace(m[0], `<script>\n${js}\n</script>`);
   }
   // imágenes y video

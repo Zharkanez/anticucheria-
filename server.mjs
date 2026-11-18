@@ -83,12 +83,14 @@ const server = createServer(async (req, res) => {
       return;
     }
 
-    // Cabeceras de caché: en producción se permite caché con revalidación
+    // Cabeceras de caché: código dinámico (HTML, JS, CSS) siempre fresco, multimedia cacheable
     const isProd = process.env.NODE_ENV === "production";
+    const ext = extname(archivo).toLowerCase();
+    const isStaticCode = ext === ".html" || ext === ".js" || ext === ".css";
     res.writeHead(200, {
       "Content-Type": tipo,
       "Content-Length": datos.length,
-      "Cache-Control": isProd ? "public, max-age=3600" : "no-store",
+      "Cache-Control": isStaticCode ? "no-cache, no-store, must-revalidate" : (isProd ? "public, max-age=86400" : "no-store"),
     });
     res.end(datos);
   } catch {
