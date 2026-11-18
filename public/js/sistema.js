@@ -115,10 +115,13 @@ var API = {
     var prodStr = (s.productos || []).map(function(p){
       return p.id + ":" + p.precio + ":" + p.estado;
     }).join("|");
+    var userStr = (s.usuarios || []).map(function(u){
+      return u.id + ":" + u.user + ":" + u.rol + ":" + u.sede + ":" + u.activo;
+    }).join("|");
     var cpCount = (s.comprobantes || []).length;
     var audLen = (s.auditoria || []).length;
     var audLast = audLen ? (s.auditoria[audLen - 1].id + ":" + s.auditoria[audLen - 1].cuando) : "0";
-    return atStr + "||" + prodStr + "||" + cpCount + "||" + audLen + ":" + audLast;
+    return atStr + "||" + prodStr + "||" + userStr + "||" + cpCount + "||" + audLen + ":" + audLast;
   },
   async abrirAtencion(mesaId, mozoId, comensales, nombreRef, sede) {
     this.bloquearSync(900);
@@ -168,6 +171,18 @@ var API = {
     this.bloquearSync(800);
     return await this.req("/api/productos/" + id, "DELETE");
   },
+  async guardarUsuario(data) {
+    this.bloquearSync(800);
+    return await this.req("/api/usuarios", "POST", data);
+  },
+  async cambiarPassword(id, password, adminUser) {
+    this.bloquearSync(800);
+    return await this.req("/api/usuarios/" + id + "/password", "POST", { password: password, adminUser: adminUser });
+  },
+  async eliminarUsuario(id, adminUser) {
+    this.bloquearSync(800);
+    return await this.req("/api/usuarios/" + id, "DELETE", { adminUser: adminUser });
+  },
   async reset() {
     this.bloquearSync(800);
     return await this.req("/api/reset", "POST");
@@ -180,7 +195,7 @@ var API = {
       es.onmessage = function() {
         if (!self.estaBloqueado()) self.sincronizar(false);
       };
-      var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "base_reiniciada", "precios_asignados", "auditoria_registrada"];
+      var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "usuario_actualizado", "usuario_eliminado", "base_reiniciada", "precios_asignados", "auditoria_registrada"];
       evts.forEach(function(ev) {
         es.addEventListener(ev, function() {
           if (!self.estaBloqueado()) {
@@ -309,7 +324,8 @@ function ventaHistorica(sede, lineas, cuando, metodo){
 function mesaPorNum(sede,num){ return S.mesas.filter(function(m){return Number(m.sede)===Number(sede) && Number(m.num)===Number(num);})[0]; }
 function prod(id){ return S.productos.filter(function(p){return Number(p.id)===Number(id);})[0]; }
 function usuario(id){
-  return USUARIOS.filter(function(u){return Number(u.id)===Number(id);})[0] || {id:Number(id), nombre:"—", rol:"MOZO", sede:1};
+  var lista = (S && S.usuarios && S.usuarios.length) ? S.usuarios : USUARIOS;
+  return lista.filter(function(u){return Number(u.id)===Number(id);})[0] || {id:Number(id), nombre:"—", rol:"MOZO", sede:1};
 }
 function sedeDe(id){
   return SEDES.filter(function(s){return Number(s.id)===Number(id);})[0] || SEDES[0];
@@ -812,7 +828,7 @@ function vCocina(){
 function vAdmin(){
   var esAdmin = true;
   var tabs = [["dash","Hoy"],["mesas","Mesas"],["cobrar","Por cobrar"],["prod","Productos"],["comp","Comprobantes"]];
-  if(esAdmin) tabs.push(["rep","Reportes"], ["aud","Auditoría"]);
+  if(esAdmin) tabs.push(["users","Personal"], ["rep","Reportes"], ["aud","Auditoría"]);
   var h = cabecera();
   h += '<div class="tabs">'+tabs.map(function(t){
       return '<button type="button" data-tab="'+t[0]+'" aria-pressed="'+(V.tab===t[0])+'">'+t[1]+'</button>';
@@ -822,6 +838,7 @@ function vAdmin(){
   else if(V.tab==="cobrar") h += tabCobrar();
   else if(V.tab==="prod") h += tabProd();
   else if(V.tab==="comp") h += tabComp();
+  else if(V.tab==="users") h += tabUsers();
   else if(V.tab==="rep") h += tabRep();
   else h += tabAud();
   return h + '</div>';
@@ -1050,6 +1067,50 @@ function tabRep(){
   });
   h += '</tbody></table></div>';
   h += '<div class="split mt"><button class="btn o" type="button" onclick="window.print()">Imprimir reporte</button></div>';
+  return h;
+}
+
+function tabUsers(){
+  var lista = (S.usuarios || USUARIOS).slice();
+  var h = '<div class="split" style="justify-content:space-between; align-items:flex-start; margin-bottom:16px">'+
+    '<div><h2 class="tit">Personal y Cuentas de Acceso</h2>'+
+    '<p class="sub">Administración de usuarios para mozos, cocina y administradores. Cualquier cambio queda grabado en la base de datos y en Auditoría.</p></div>'+
+    '<button class="btn" id="btnNuevoUsuario" type="button">+ Nueva cuenta</button>'+
+    '</div>';
+
+  if(!lista.length){
+    return h + '<div class="card"><div class="vacio">No hay usuarios registrados. Pulsa «+ Nueva cuenta» para agregar uno.</div></div>';
+  }
+
+  h += '<div class="tw"><table><thead><tr>'+
+    '<th>Usuario</th><th>Nombre y Apellidos</th><th>Rol</th><th>Sede</th><th>Estado</th><th style="text-align:right">Acciones</th>'+
+    '</tr></thead><tbody>';
+
+  lista.forEach(function(u){
+    var rolBadge = u.rol === "ADMIN" ? '<span class="badge b-admin">Administrador</span>' :
+                   u.rol === "COCINA" ? '<span class="badge b-cocina">Cocina</span>' :
+                   '<span class="badge b-mozo">Mozo</span>';
+    var sedeNom = u.multi ? "Multisede" : (Number(u.sede) === 2 ? "Fernandini" : "Sáenz Peña");
+    var estadoBadge = u.activo !== false ? '<span class="badge b-listo">Activo</span>' : '<span class="badge b-inactivo">Inactivo</span>';
+
+    h += '<tr>'+
+      '<td><b>'+esc(u.user)+'</b></td>'+
+      '<td>'+esc(u.nombre || u.nombres || u.user)+(u.apellidos ? ' ' + esc(u.apellidos) : '')+'</td>'+
+      '<td>'+rolBadge+'</td>'+
+      '<td>'+esc(sedeNom)+'</td>'+
+      '<td>'+estadoBadge+'</td>'+
+      '<td style="text-align:right; white-space:nowrap">'+
+        '<button class="btn o sm" type="button" data-edit-user="'+u.id+'" style="margin-right:6px">Editar</button>'+
+        '<button class="btn o sm" type="button" data-pass-user="'+u.id+'" style="margin-right:6px">Clave</button>'+
+        (u.activo !== false ?
+          '<button class="btn o sm" type="button" data-toggle-user="'+u.id+'" style="margin-right:6px; color:var(--ambar)">Pausar</button>' :
+          '<button class="btn g sm" type="button" data-toggle-user="'+u.id+'" style="margin-right:6px">Activar</button>')+
+        '<button class="btn o sm" type="button" data-del-user="'+u.id+'" style="color:var(--rojo)">Eliminar</button>'+
+      '</td>'+
+      '</tr>';
+  });
+
+  h += '</tbody></table></div>';
   return h;
 }
 
@@ -1347,6 +1408,192 @@ function modalPrecioProd(pid){
   });
 }
 
+function modalUsuario(id){
+  var u = id ? (S.usuarios || []).filter(function(x){ return Number(x.id) === Number(id); })[0] : null;
+  var esNuevo = !u;
+
+  var cuerpo = '<form id="fUsuario" style="display:flex; flex-direction:column; gap:14px">'+
+    '<div class="f-row"><label>Nombre de usuario (login)</label>'+
+    '<input id="uUser" value="'+(u ? esc(u.user) : '')+'" placeholder="Ej. mozo_luis" '+(esNuevo ? '' : 'readonly style="background:var(--crema-2)"')+' required autocomplete="off">'+
+    '</div>'+
+    '<div class="f-row"><label>Nombres</label>'+
+    '<input id="uNombres" value="'+(u ? esc(u.nombres || u.nombre) : '')+'" placeholder="Ej. Luis" required>'+
+    '</div>'+
+    '<div class="f-row"><label>Apellidos</label>'+
+    '<input id="uApellidos" value="'+(u ? esc(u.apellidos || '') : '')+'" placeholder="Ej. Quispe">'+
+    '</div>'+
+    '<div class="f-row"><label>Rol en el sistema</label>'+
+    '<select id="uRol">'+
+      '<option value="MOZO" '+(u && u.rol==="MOZO" ? 'selected' : '')+'>Mozo (Toma de pedidos y salón)</option>'+
+      '<option value="COCINA" '+(u && u.rol==="COCINA" ? 'selected' : '')+'>Cocina (Pantalla de pedidos / parrilla)</option>'+
+      '<option value="ADMIN" '+(u && u.rol==="ADMIN" ? 'selected' : '')+'>Administrador (Caja, precios, reportes, usuarios)</option>'+
+    '</select></div>'+
+    '<div class="f-row"><label>Sede asignada</label>'+
+    '<select id="uSede">'+
+      '<option value="1" '+(u && Number(u.sede)===1 ? 'selected' : '')+'>Sede 1 · Av. Sáenz Peña 1480</option>'+
+      '<option value="2" '+(u && Number(u.sede)===2 ? 'selected' : '')+'>Sede 2 · Av. Fernandini</option>'+
+    '</select></div>'+
+    (esNuevo ?
+      '<div class="f-row"><label>Contraseña de acceso</label>'+
+      '<input id="uPass" type="password" placeholder="Mínimo 4 caracteres" required autocomplete="new-password"></div>' :
+      '<div class="f-row"><label>Contraseña (opcional, dejar en blanco para no cambiar)</label>'+
+      '<input id="uPass" type="password" placeholder="Nueva contraseña (opcional)" autocomplete="new-password"></div>'
+    )+
+    '<div class="f-row" style="flex-direction:row; align-items:center; gap:8px">'+
+      '<input type="checkbox" id="uActivo" '+(esNuevo || u.activo !== false ? 'checked' : '')+' style="width:auto; height:auto; cursor:pointer">'+
+      '<label for="uActivo" style="cursor:pointer; margin:0">Cuenta activa (puede iniciar sesión)</label>'+
+    '</div>'+
+    '<div class="err" id="errUser" style="color:var(--rojo); font-size:13px"></div>'+
+    '<div class="split mt" style="justify-content:flex-end">'+
+      '<button class="btn o" type="button" id="btnCancUser">Cancelar</button>'+
+      '<button class="btn" type="submit">'+(esNuevo ? 'Crear cuenta' : 'Guardar cambios')+'</button>'+
+    '</div>'+
+    '</form>';
+
+  abrirModal(esNuevo ? "Nueva cuenta de usuario" : "Editar usuario: " + u.user, cuerpo, "", true);
+
+  el("btnCancUser").addEventListener("click", cerrarModal);
+  el("fUsuario").addEventListener("submit", async function(e){
+    e.preventDefault();
+    var errEl = el("errUser");
+    errEl.textContent = "";
+
+    var userVal = el("uUser").value.trim().toLowerCase();
+    var nomVal = el("uNombres").value.trim();
+    var apeVal = el("uApellidos").value.trim();
+    var rolVal = el("uRol").value;
+    var sedeVal = parseInt(el("uSede").value, 10);
+    var passVal = el("uPass").value;
+    var actVal = el("uActivo").checked;
+
+    if (!userVal) { errEl.textContent = "El usuario es obligatorio."; return; }
+    if (!nomVal) { errEl.textContent = "El nombre es obligatorio."; return; }
+    if (esNuevo && (!passVal || passVal.length < 4)) {
+      errEl.textContent = "La contraseña debe tener al menos 4 caracteres.";
+      return;
+    }
+
+    try {
+      var res = await API.guardarUsuario({
+        id: u ? u.id : null,
+        user: userVal,
+        nombres: nomVal,
+        apellidos: apeVal,
+        rol: rolVal,
+        sede: sedeVal,
+        password: passVal || null,
+        activo: actVal,
+        adminUser: V.user ? (V.user.nombre || V.user.user) : "Administrador"
+      });
+
+      if (res && res.error) {
+        errEl.textContent = res.error;
+        return;
+      }
+
+      toast(esNuevo ? "Usuario creado" : "Usuario actualizado", userVal + " (" + rolVal + ")");
+      cerrarModal();
+      await API.sincronizar(true);
+      render();
+    } catch (err) {
+      errEl.textContent = err.message || "Error al procesar usuario.";
+    }
+  });
+}
+
+function modalPassword(id){
+  var u = (S.usuarios || []).filter(function(x){ return Number(x.id) === Number(id); })[0];
+  if (!u) return;
+
+  var cuerpo = '<form id="fPass" style="display:flex; flex-direction:column; gap:14px">'+
+    '<p class="sub">Ingresa una nueva contraseña para la cuenta de <b>'+esc(u.user)+'</b> ('+esc(u.nombre || u.nombres)+').</p>'+
+    '<div class="f-row"><label>Nueva contraseña</label>'+
+    '<input id="pNueva" type="password" placeholder="Mínimo 4 caracteres" required autocomplete="new-password"></div>'+
+    '<div class="f-row"><label>Confirmar contraseña</label>'+
+    '<input id="pConf" type="password" placeholder="Repite la contraseña" required autocomplete="new-password"></div>'+
+    '<div class="err" id="errPass" style="color:var(--rojo); font-size:13px"></div>'+
+    '<div class="split mt" style="justify-content:flex-end">'+
+      '<button class="btn o" type="button" id="btnCancPass">Cancelar</button>'+
+      '<button class="btn" type="submit">Actualizar contraseña</button>'+
+    '</div>'+
+    '</form>';
+
+  abrirModal("Cambiar contraseña: " + u.user, cuerpo);
+
+  el("btnCancPass").addEventListener("click", cerrarModal);
+  el("fPass").addEventListener("submit", async function(e){
+    e.preventDefault();
+    var errEl = el("errPass");
+    errEl.textContent = "";
+
+    var p1 = el("pNueva").value;
+    var p2 = el("pConf").value;
+
+    if (!p1 || p1.length < 4) { errEl.textContent = "La contraseña debe tener al menos 4 caracteres."; return; }
+    if (p1 !== p2) { errEl.textContent = "Las contraseñas no coinciden."; return; }
+
+    try {
+      var res = await API.cambiarPassword(u.id, p1, V.user ? (V.user.nombre || V.user.user) : "Administrador");
+      if (res && res.error) {
+        errEl.textContent = res.error;
+        return;
+      }
+      toast("Contraseña actualizada", "Para el usuario " + u.user);
+      cerrarModal();
+      await API.sincronizar(true);
+      render();
+    } catch (err) {
+      errEl.textContent = err.message || "Error al cambiar contraseña.";
+    }
+  });
+}
+
+async function toggleUsuario(id){
+  var u = (S.usuarios || []).filter(function(x){ return Number(x.id) === Number(id); })[0];
+  if (!u) return;
+
+  var nuevoEstado = !u.activo;
+  var accionTxt = nuevoEstado ? "reactivar" : "pausar (desactivar)";
+  if (!confirm("¿Deseas " + accionTxt + " el acceso de " + u.user + " (" + (u.nombre || u.nombres) + ")?")) return;
+
+  try {
+    await API.guardarUsuario({
+      id: u.id,
+      user: u.user,
+      nombres: u.nombres || u.nombre,
+      apellidos: u.apellidos,
+      rol: u.rol,
+      sede: u.sede,
+      activo: nuevoEstado,
+      adminUser: V.user ? (V.user.nombre || V.user.user) : "Administrador"
+    });
+    toast(nuevoEstado ? "Usuario reactivado" : "Usuario pausado", u.user);
+    await API.sincronizar(true);
+    render();
+  } catch (e) {
+    toast("Error", e.message, true);
+  }
+}
+
+async function borrarUsuario(id){
+  var u = (S.usuarios || []).filter(function(x){ return Number(x.id) === Number(id); })[0];
+  if (!u) return;
+  if (!confirm("¿Seguro que deseas eliminar la cuenta de " + u.user + " (" + (u.nombre || u.nombres) + ")?\n\nSi posee comandas o ventas en el historial, será desactivado para proteger los registros contables.")) return;
+
+  try {
+    var res = await API.eliminarUsuario(u.id, V.user ? (V.user.nombre || V.user.user) : "Administrador");
+    if (res && res.accion === "DESACTIVADO") {
+      toast("Cuenta desactivada", u.user + " no puede iniciar sesión (posee historial contable)");
+    } else {
+      toast("Cuenta eliminada", u.user + " ha sido eliminado permanentemente");
+    }
+    await API.sincronizar(true);
+    render();
+  } catch (e) {
+    toast("Error al eliminar", e.message, true);
+  }
+}
+
 /* ══════════════════ EVENTOS ══════════════════ */
 function enlazar(){
   var app = el("app");
@@ -1372,6 +1619,7 @@ function enlazar(){
     if(id==="fQ") e2.addEventListener("input", function(){ leerFiltros(); render(); });
   });
   var bn = el("btnNuevoProd"); if(bn) bn.addEventListener("click", function(){ modalProducto(null); });
+  var bu = el("btnNuevoUsuario"); if(bu) bu.addEventListener("click", function(){ modalUsuario(null); });
   var ba = el("btnArch"); if(ba) ba.addEventListener("click", function(){ V.verArchivados=!V.verArchivados; render(); });
   var qp = el("qProd");
   if(qp) qp.addEventListener("input", function(){ V.qProd = qp.value; var pos=qp.selectionStart; render();
@@ -1389,14 +1637,21 @@ function onClick(e){
   var t = e.target.closest("[data-mesa],[data-at],[data-cat],[data-mas],[data-menos],[data-quitar],[data-nota],"+
     "[data-tab],[data-iniciar],[data-listo],[data-iniciar-grupo],[data-listo-grupo],[data-entregar],[data-anular],"+
     "[data-precios],[data-cobrar],[data-ver-comp],[data-precio-prod],[data-agotar],"+
-    "[data-edit-prod],[data-borrar-prod],[data-restaurar]");
+    "[data-edit-prod],[data-borrar-prod],[data-restaurar],"+
+    "[data-edit-user],[data-pass-user],[data-toggle-user],[data-del-user]");
   if(!t) {
+    if(e.target.id==="btnNuevoUsuario") return modalUsuario(null);
     if(e.target.id==="btnEnviar") return enviar();
     if(e.target.id==="btnRepetir") return repetir();
     if(e.target.id==="btnCuenta") return pedirCuenta();
     return;
   }
   var d = t.dataset;
+
+  if(d.editUser!==undefined){ return modalUsuario(+d.editUser); }
+  if(d.passUser!==undefined){ return modalPassword(+d.passUser); }
+  if(d.toggleUser!==undefined){ return toggleUsuario(+d.toggleUser); }
+  if(d.delUser!==undefined){ return borrarUsuario(+d.delUser); }
 
   if(d.mesa!==undefined){
     var mid = +d.mesa, at = atencionDeMesa(mid);

@@ -120,4 +120,54 @@ test.describe("Capa de Base de Datos y API Dinámica", async () => {
     const existe = estado.auditoria.find(a => a.detalle === "Porción de anticucho: S/ 18.00 → S/ 20.00");
     assert.ok(existe, "el evento de auditoría debe persistir en el estado");
   });
+
+  test("gestión de usuarios: crear, autenticar, editar, cambiar clave y auditar", async () => {
+    // 1. Crear nuevo usuario
+    const nuevoU = await db.guardarUsuario({
+      user: "mozo_test",
+      nombres: "Mateo",
+      apellidos: "Gómez",
+      rol: "MOZO",
+      sede: 1,
+      password: "clave_segura_123",
+      activo: true,
+      adminUser: "Cecilia"
+    });
+    assert.ok(nuevoU, "debe crear usuario");
+    assert.equal(nuevoU.user, "mozo_test");
+    assert.equal(nuevoU.rol, "MOZO");
+
+    // 2. Verificar que el usuario figura en getEstado().usuarios
+    const est1 = await db.getEstado();
+    const uEnLista = (est1.usuarios || []).find(x => x.user === "mozo_test");
+    assert.ok(uEnLista, "el nuevo usuario debe figurar en getEstado().usuarios");
+    assert.equal(uEnLista.rol, "MOZO");
+
+    // 3. Autenticar con la nueva clave
+    const loginOk = await db.autenticarUsuario("mozo_test", "clave_segura_123");
+    assert.ok(loginOk, "nuevo usuario debe poder iniciar sesión");
+    assert.equal(loginOk.rol, "MOZO");
+
+    // 4. Cambiar contraseña
+    await db.cambiarPasswordUsuario({
+      id: nuevoU.id,
+      password: "nueva_clave_456",
+      adminUser: "Cecilia"
+    });
+    const loginNuevo = await db.autenticarUsuario("mozo_test", "nueva_clave_456");
+    assert.ok(loginNuevo, "debe autenticar con la nueva clave");
+    const loginViejo = await db.autenticarUsuario("mozo_test", "clave_segura_123");
+    assert.equal(loginViejo, null, "clave antigua ya no debe funcionar");
+
+    // 5. Eliminar usuario
+    const delRes = await db.eliminarUsuario({ id: nuevoU.id, adminUser: "Cecilia" });
+    assert.ok(delRes.ok, "debe responder con éxito");
+
+    // 6. Verificar que cada acción quedó grabada en auditoría
+    const estFinal = await db.getEstado();
+    const audCreacion = estFinal.auditoria.find(a => a.accion === "Usuario creado" && a.detalle.includes("mozo_test"));
+    assert.ok(audCreacion, "debe existir registro de auditoría de creación de usuario");
+    const audClave = estFinal.auditoria.find(a => a.accion === "Contraseña cambiada" && a.detalle.includes("mozo_test"));
+    assert.ok(audClave, "debe existir registro de auditoría de cambio de clave");
+  });
 });

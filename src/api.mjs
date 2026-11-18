@@ -10,6 +10,9 @@ import {
   emitirComprobante,
   guardarProducto,
   eliminarProducto,
+  guardarUsuario,
+  cambiarPasswordUsuario,
+  eliminarUsuario,
   registrarAuditoria,
   resetDatabase,
   SEDES_BASE,
@@ -264,6 +267,48 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, auditoria: reg });
     } catch (err) {
       sendJson(res, 500, { error: err.message });
+    }
+    return true;
+  }
+
+  // 15. Gestión de Cuentas y Personal (Admin)
+  if (ruta === "/api/usuarios" && metodo === "POST") {
+    try {
+      const body = await leerJson(req);
+      const resUser = await guardarUsuario(body);
+      broadcastEvent("usuario_actualizado", resUser);
+      sendJson(res, body.id ? 200 : 201, { ok: true, user: resUser });
+    } catch (err) {
+      sendJson(res, 400, { error: err.message });
+    }
+    return true;
+  }
+
+  if (ruta.startsWith("/api/usuarios/") && ruta.endsWith("/password") && metodo === "POST") {
+    try {
+      const parts = ruta.split("/");
+      const id = parseInt(parts[3], 10);
+      const body = await leerJson(req);
+      const resPass = await cambiarPasswordUsuario({ id, ...body });
+      broadcastEvent("usuario_actualizado", { id });
+      sendJson(res, 200, resPass);
+    } catch (err) {
+      sendJson(res, 400, { error: err.message });
+    }
+    return true;
+  }
+
+  if (ruta.startsWith("/api/usuarios/") && metodo === "DELETE") {
+    try {
+      const parts = ruta.split("/");
+      const id = parseInt(parts[3], 10);
+      const body = await leerJson(req).catch(() => ({}));
+      const adminUser = url.searchParams.get("admin") || body.adminUser;
+      const resDel = await eliminarUsuario({ id, adminUser });
+      broadcastEvent("usuario_eliminado", resDel);
+      sendJson(res, 200, resDel);
+    } catch (err) {
+      sendJson(res, 400, { error: err.message });
     }
     return true;
   }

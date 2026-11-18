@@ -139,6 +139,10 @@ img{display:block; max-width:100%}
 .b-listo{color:var(--verde); background:var(--verde-2)}
 .b-entr{color:var(--tinta-3); background:var(--crema-3)}
 .b-anul{color:var(--rojo); background:var(--rojo-2); text-decoration:line-through}
+.b-admin{color:var(--ladrillo); background:#FDF2EC}
+.b-mozo{color:var(--verde); background:var(--verde-2)}
+.b-cocina{color:var(--ambar); background:var(--ambar-2)}
+.b-inactivo{color:var(--tinta-3); background:var(--crema-3); opacity:.85}
 
 /* ── tomar pedido ── */
 .pedido{display:grid; gap:16px; align-items:start}

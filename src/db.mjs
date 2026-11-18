@@ -86,6 +86,18 @@ export function estadoInicialCompleto() {
     mesas,
     cats: CATS_BASE.map(c => ({ ...c })),
     productos: PRODUCTOS_BASE.map(p => ({ ...p })),
+    usuarios: USUARIOS_BASE.map(u => ({
+      id: u.id,
+      sede: u.sede,
+      rol: u.rol,
+      nombre: u.nombre,
+      nombres: u.nombre,
+      apellidos: "Cecis",
+      user: u.user,
+      activo: true,
+      multi: !!u.multi,
+      clave: u.clave
+    })),
     atenciones: [],
     comprobantes: [],
     jornada: {
@@ -514,7 +526,18 @@ export async function initDb() {
 export async function getEstado(sedeFiltro = null) {
   if (!isPostgres) {
     const atencionesActivas = memState.atenciones.filter(a => a.estado === "ABIERTA" || a.estado === "POR_COBRAR");
-    return { ...memState, atenciones: atencionesActivas, isPostgres: false };
+    const usuariosList = (memState.usuarios || USUARIOS_BASE).map(u => ({
+      id: Number(u.id),
+      sede: Number(u.sede),
+      rol: u.rol,
+      nombre: u.nombre || u.nombres,
+      nombres: u.nombres || u.nombre,
+      apellidos: u.apellidos || "",
+      user: u.user,
+      activo: u.activo !== false,
+      multi: Boolean(u.multi)
+    }));
+    return { ...memState, usuarios: usuariosList, atenciones: atencionesActivas, isPostgres: false };
   }
 
   try {
@@ -529,6 +552,14 @@ export async function getEstado(sedeFiltro = null) {
     const compRes = await client.query("SELECT id, sede_id as sede, atencion_id as \"atencionId\", tipo, serie, numero, cliente_nombre as \"clienteNombre\", cliente_tipo_doc as \"clienteTipo\", cliente_doc as \"clienteNum\", base_imponible as base, igv, total, EXTRACT(EPOCH FROM emitido_en)*1000 as \"emitidoEn\", detalles, pagos FROM comprobante ORDER BY id DESC LIMIT 200");
     const corrRes = await client.query("SELECT sede_id, ultimo_numero FROM correlativo WHERE tipo = 'BOLETA'");
     const audRes = await client.query("SELECT id, usuario, accion, detalle, EXTRACT(EPOCH FROM cuando)*1000 as cuando FROM auditoria ORDER BY id ASC LIMIT 200");
+    const usuariosRes = await client.query(`
+      SELECT u.id, u.sede_id as sede, r.codigo as rol, u.nombres, u.apellidos, u.username as user, u.activo,
+             (r.codigo = 'ADMIN' OR r.codigo = 'CAJA') as multi,
+             EXTRACT(EPOCH FROM u.creado_en)*1000 as "creadoEn"
+      FROM usuario u
+      JOIN rol r ON r.id = u.rol_id
+      ORDER BY u.id ASC
+    `);
 
     client.release();
 
@@ -647,6 +678,18 @@ export async function getEstado(sedeFiltro = null) {
         detalle: a.detalle,
         cuando: Number(a.cuando)
       })),
+      usuarios: usuariosRes.rows.map(u => ({
+        id: Number(u.id),
+        sede: Number(u.sede),
+        rol: u.rol,
+        nombre: u.nombres + (u.apellidos && u.apellidos !== "Cecis" ? " " + u.apellidos : ""),
+        nombres: u.nombres,
+        apellidos: u.apellidos || "",
+        user: u.user,
+        activo: Boolean(u.activo),
+        multi: Boolean(u.multi),
+        creadoEn: u.creadoEn ? Number(u.creadoEn) : null
+      })),
       isPostgres: true
     };
   } catch (err) {
@@ -721,7 +764,8 @@ export async function autenticarUsuario(username, password) {
   }
 
   // Fallback memoria
-  const u = USUARIOS_BASE.find(x => x.user.toLowerCase() === uLower);
+  const listaU = (memState && memState.usuarios) ? memState.usuarios : USUARIOS_BASE;
+  const u = listaU.find(x => x.user.toLowerCase() === uLower && x.activo !== false);
   if (!u) return null;
   let valid = false;
   try {
@@ -1275,4 +1319,268 @@ export async function resetDatabase() {
   memState = init.state;
   memState._seq = init.seq;
   return true;
+}
+
+export async function guardarUsuario({ id, user, nombres, apellidos, rol, sede, password, activo, adminUser }) {
+  const uTrim = user ? user.trim().toLowerCase() : "";
+  const nom = (nombres || "").trim();
+  const ape = (apellidos || "").trim();
+  const r = (rol || "MOZO").toUpperCase();
+  const s = parseInt(sede, 10) || 1;
+  const act = activo !== false;
+  const admin = adminUser || "Administrador";
+
+  if (!nom) throw new Error("El nombre es obligatorio");
+  if (!["ADMIN", "CAJA", "MOZO", "COCINA"].includes(r)) throw new Error("Rol inválido");
+
+  const rolId = r === "ADMIN" ? 1 : r === "CAJA" ? 2 : r === "MOZO" ? 3 : 4;
+
+  if (isPostgres) {
+    const client = await pool.connect();
+    try {
+      if (id) {
+        const numId = Number(id);
+        const check = await client.query("SELECT id, username, nombres, apellidos, activo, rol_id, sede_id FROM usuario WHERE id = $1", [numId]);
+        if (check.rows.length === 0) throw new Error("Usuario no encontrado");
+        const uActual = check.rows[0];
+
+        let newHash = null;
+        if (password && password.trim()) {
+          newHash = await argon2.hash(password.trim());
+          await client.query(
+            `UPDATE usuario
+             SET sede_id = $1, rol_id = $2, nombres = $3, apellidos = $4, activo = $5, password_hash = $6
+             WHERE id = $7`,
+            [s, rolId, nom, ape, act, newHash, numId]
+          );
+        } else {
+          await client.query(
+            `UPDATE usuario
+             SET sede_id = $1, rol_id = $2, nombres = $3, apellidos = $4, activo = $5
+             WHERE id = $6`,
+            [s, rolId, nom, ape, act, numId]
+          );
+        }
+
+        let accionAud = "Usuario modificado";
+        if (uActual.activo === false && act === true) {
+          accionAud = "Usuario reactivado";
+        } else if (uActual.activo === true && act === false) {
+          accionAud = "Usuario desactivado";
+        } else if (newHash) {
+          accionAud = "Usuario editado y clave cambiada";
+        }
+
+        const det = `${uTrim || uActual.username} (${nom}${ape ? ' ' + ape : ''}) · Rol: ${r} · Sede: ${s === 1 ? 'Sáenz Peña' : 'Fernandini'} · ${act ? 'Activo' : 'Inactivo'}` +
+          (newHash ? " (clave actualizada)" : "");
+
+        await client.query(
+          "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
+          [admin, accionAud, det]
+        );
+
+        return { id: numId, user: uTrim || uActual.username, nombres: nom, apellidos: ape, rol: r, sede: s, activo: act };
+      } else {
+        if (!uTrim) throw new Error("El nombre de usuario es obligatorio");
+        if (!/^[a-z0-9_.-]+$/.test(uTrim)) throw new Error("El usuario solo puede contener letras minúsculas, números, guiones y puntos");
+        if (!password || password.trim().length < 4) throw new Error("La contraseña debe tener al menos 4 caracteres");
+
+        const existe = await client.query("SELECT id FROM usuario WHERE lower(username) = $1", [uTrim]);
+        if (existe.rows.length > 0) throw new Error("El nombre de usuario ya está registrado");
+
+        const hash = await argon2.hash(password.trim());
+        const res = await client.query(
+          `INSERT INTO usuario (sede_id, rol_id, nombres, apellidos, username, password_hash, activo, creado_en)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, now()) RETURNING id`,
+          [s, rolId, nom, ape, uTrim, hash, act]
+        );
+        const newId = Number(res.rows[0].id);
+
+        await client.query(
+          "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
+          [admin, "Usuario creado", `${uTrim} (${nom}${ape ? ' ' + ape : ''}) · Rol: ${r} · Sede: ${s === 1 ? 'Sáenz Peña' : 'Fernandini'}`]
+        );
+
+        return { id: newId, user: uTrim, nombres: nom, apellidos: ape, rol: r, sede: s, activo: act };
+      }
+    } finally {
+      client.release();
+    }
+  } else {
+    if (!memState.usuarios) {
+      memState.usuarios = USUARIOS_BASE.map(u => ({ ...u, clave: u.clave }));
+    }
+
+    if (id) {
+      const idx = memState.usuarios.findIndex(x => Number(x.id) === Number(id));
+      if (idx < 0) throw new Error("Usuario no encontrado");
+      const u = memState.usuarios[idx];
+      const antActivo = u.activo !== false;
+      u.nombres = nom;
+      u.apellidos = ape;
+      u.nombre = nom + (ape ? " " + ape : "");
+      u.rol = r;
+      u.sede = s;
+      u.activo = act;
+      u.multi = r === "ADMIN" || r === "CAJA";
+
+      let accionAud = "Usuario modificado";
+      if (!antActivo && act) accionAud = "Usuario reactivado";
+      else if (antActivo && !act) accionAud = "Usuario desactivado";
+
+      if (password && password.trim()) {
+        u.clave = await argon2.hash(password.trim());
+        accionAud = "Usuario editado y clave cambiada";
+      }
+
+      memState.auditoria.push({
+        id: memState.auditoria.length + 1,
+        usuario: admin,
+        accion: accionAud,
+        detalle: `${u.user} (${u.nombre}) · Rol: ${r} · Sede: ${s}`,
+        cuando: Date.now()
+      });
+      return { id: u.id, user: u.user, nombres: nom, apellidos: ape, rol: r, sede: s, activo: act };
+    } else {
+      if (!uTrim) throw new Error("El usuario es obligatorio");
+      if (!password || password.trim().length < 4) throw new Error("La contraseña debe tener al menos 4 caracteres");
+      const existe = memState.usuarios.some(x => x.user.toLowerCase() === uTrim);
+      if (existe) throw new Error("El usuario ya existe");
+
+      const maxId = memState.usuarios.reduce((m, x) => Math.max(m, Number(x.id)), 0);
+      const newHash = await argon2.hash(password.trim());
+      const newU = {
+        id: maxId + 1,
+        user: uTrim,
+        nombres: nom,
+        apellidos: ape,
+        nombre: nom + (ape ? " " + ape : ""),
+        rol: r,
+        sede: s,
+        activo: act,
+        multi: r === "ADMIN" || r === "CAJA",
+        clave: newHash
+      };
+      memState.usuarios.push(newU);
+
+      memState.auditoria.push({
+        id: memState.auditoria.length + 1,
+        usuario: admin,
+        accion: "Usuario creado",
+        detalle: `${uTrim} (${nom}${ape ? ' ' + ape : ''}) · Rol: ${r} · Sede: ${s}`,
+        cuando: Date.now()
+      });
+      return { id: newU.id, user: newU.user, nombres: nom, apellidos: ape, rol: r, sede: s, activo: act };
+    }
+  }
+}
+
+export async function cambiarPasswordUsuario({ id, password, adminUser }) {
+  if (!password || password.trim().length < 4) throw new Error("La contraseña debe tener al menos 4 caracteres");
+  const numId = Number(id);
+  const admin = adminUser || "Administrador";
+  const hash = await argon2.hash(password.trim());
+
+  if (isPostgres) {
+    const client = await pool.connect();
+    try {
+      const res = await client.query("SELECT username, nombres FROM usuario WHERE id = $1", [numId]);
+      if (res.rows.length === 0) throw new Error("Usuario no encontrado");
+      const u = res.rows[0];
+
+      await client.query("UPDATE usuario SET password_hash = $1 WHERE id = $2", [hash, numId]);
+      await client.query(
+        "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
+        [admin, "Contraseña cambiada", `Contraseña actualizada para el usuario ${u.username} (${u.nombres})`]
+      );
+      return { ok: true, id: numId, user: u.username };
+    } finally {
+      client.release();
+    }
+  } else {
+    if (!memState.usuarios) memState.usuarios = USUARIOS_BASE.map(u => ({ ...u, clave: u.clave }));
+    const u = memState.usuarios.find(x => Number(x.id) === numId);
+    if (!u) throw new Error("Usuario no encontrado");
+    u.clave = hash;
+    memState.auditoria.push({
+      id: memState.auditoria.length + 1,
+      usuario: admin,
+      accion: "Contraseña cambiada",
+      detalle: `Contraseña actualizada para el usuario ${u.user}`,
+      cuando: Date.now()
+    });
+    return { ok: true, id: numId, user: u.user };
+  }
+}
+
+export async function eliminarUsuario({ id, adminUser }) {
+  const numId = Number(id);
+  const admin = adminUser || "Administrador";
+
+  if (isPostgres) {
+    const client = await pool.connect();
+    try {
+      const res = await client.query("SELECT id, username, nombres, activo FROM usuario WHERE id = $1", [numId]);
+      if (res.rows.length === 0) throw new Error("Usuario no encontrado");
+      const u = res.rows[0];
+
+      // Verificar si tiene comandas o atenciones
+      const comCheck = await client.query("SELECT COUNT(*) FROM comanda WHERE usuario_id = $1", [numId]);
+      const atCheck = await client.query("SELECT COUNT(*) FROM atencion WHERE mozo_id = $1", [numId]);
+      const totalRefs = parseInt(comCheck.rows[0].count, 10) + parseInt(atCheck.rows[0].count, 10);
+
+      if (totalRefs > 0) {
+        await client.query("UPDATE usuario SET activo = false WHERE id = $1", [numId]);
+        await client.query(
+          "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
+          [admin, "Usuario desactivado", `${u.username} (${u.nombres}) desactivado (posee ${totalRefs} registros asociados)`]
+        );
+        return { ok: true, id: numId, accion: "DESACTIVADO", user: u.username };
+      } else {
+        await client.query("DELETE FROM usuario WHERE id = $1", [numId]);
+        await client.query(
+          "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
+          [admin, "Usuario eliminado", `${u.username} (${u.nombres}) eliminado permanentemente`]
+        );
+        return { ok: true, id: numId, accion: "ELIMINADO", user: u.username };
+      }
+    } finally {
+      client.release();
+    }
+  } else {
+    if (!memState.usuarios) memState.usuarios = USUARIOS_BASE.map(u => ({ ...u, clave: u.clave }));
+    const idx = memState.usuarios.findIndex(x => Number(x.id) === numId);
+    if (idx < 0) throw new Error("Usuario no encontrado");
+    const u = memState.usuarios[idx];
+
+    let refs = 0;
+    (memState.atenciones || []).forEach(a => {
+      if (Number(a.mozoId) === numId) refs++;
+      (a.comandas || []).forEach(c => {
+        if (Number(c.usuarioId) === numId) refs++;
+      });
+    });
+
+    if (refs > 0) {
+      u.activo = false;
+      memState.auditoria.push({
+        id: memState.auditoria.length + 1,
+        usuario: admin,
+        accion: "Usuario desactivado",
+        detalle: `${u.user} (${u.nombre}) desactivado (posee historial)`,
+        cuando: Date.now()
+      });
+      return { ok: true, id: numId, accion: "DESACTIVADO", user: u.user };
+    } else {
+      memState.usuarios.splice(idx, 1);
+      memState.auditoria.push({
+        id: memState.auditoria.length + 1,
+        usuario: admin,
+        accion: "Usuario eliminado",
+        detalle: `${u.user} (${u.nombre}) eliminado`,
+        cuando: Date.now()
+      });
+      return { ok: true, id: numId, accion: "ELIMINADO", user: u.user };
+    }
+  }
 }
