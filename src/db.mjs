@@ -508,6 +508,23 @@ export async function initDb() {
       );
     }
 
+    // Sincronizar secuencias de IDs de todas las tablas para evitar colisiones
+    await client.query(`
+      DO $$
+      DECLARE
+        t text;
+        seq text;
+      BEGIN
+        FOR t IN SELECT unnest(ARRAY['sede','rol','usuario','categoria','producto','mesa','atencion','comanda','comanda_item','comprobante','auditoria'])
+        LOOP
+          seq := pg_get_serial_sequence(t, 'id');
+          IF seq IS NOT NULL THEN
+            EXECUTE format('SELECT setval(%L, COALESCE((SELECT MAX(id) FROM %I), 1))', seq, t);
+          END IF;
+        END LOOP;
+      END $$;
+    `);
+
     client.release();
     isPostgres = true;
     return true;
@@ -1389,6 +1406,7 @@ export async function guardarUsuario({ id, user, nombres, apellidos, rol, sede, 
         if (existe.rows.length > 0) throw new Error("El nombre de usuario ya está registrado");
 
         const hash = await argon2.hash(password.trim());
+        await client.query("SELECT setval(pg_get_serial_sequence('usuario', 'id'), COALESCE((SELECT MAX(id) FROM usuario), 1))");
         const res = await client.query(
           `INSERT INTO usuario (sede_id, rol_id, nombres, apellidos, username, password_hash, activo, creado_en)
            VALUES ($1, $2, $3, $4, $5, $6, $7, now()) RETURNING id`,
