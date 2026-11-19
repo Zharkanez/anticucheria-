@@ -467,6 +467,12 @@ var D = (typeof Dominio !== "undefined") ? Dominio : null;
 function sol(n){ return D ? D.sol(n) : "S/ " + (Math.round(n*100)/100).toFixed(2); }
 function hora(ts){ var d=new Date(ts); return pad(d.getHours())+":"+pad(d.getMinutes()); }
 function mins(ts){ return Math.max(0, Math.round((Date.now()-ts)/60000)); }
+/* Una mesa ocupada se libera sola a las 4 horas (lo aplica el servidor). */
+var MAX_OCUPACION_MIN = 240;
+function restanteMesa(ts){
+  var r = Math.max(0, MAX_OCUPACION_MIN - mins(ts));
+  return "Se libera en "+(r>=60 ? Math.floor(r/60)+"h "+(r%60)+"m" : r+"m");
+}
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, function(c){
   return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
 function el(id){ return document.getElementById(id); }
@@ -645,7 +651,7 @@ function vSalon(){
         var sp = sinPrecio(at).length, lis = itemsDe(at).filter(function(i){return i.estado==="LISTO";}).length;
         cls = sp ? "alerta" : "ocupada";
         est = sp ? "⚠ Sin precio" : "Ocupada";
-        meta = mins(at.abiertaEn)+" min · "+sol(totalAtencion(at));
+        meta = mins(at.abiertaEn)+" min · "+sol(totalAtencion(at))+"<br>⏱ "+restanteMesa(at.abiertaEn);
         if(lis) meta += "<br>🔔 "+lis+" listo(s)";
         var mz = usuario(at.mozoId); if(mz) meta += "<br>"+esc(mz.nombre);
       }

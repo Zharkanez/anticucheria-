@@ -552,7 +552,56 @@ export async function initDb() {
 }
 
 // Obtener estado completo
+// Tiempo máximo que una mesa puede estar ocupada. Pasado ese tiempo se libera sola.
+export const MAX_OCUPACION_MS = 4 * 60 * 60 * 1000; // 4 horas
+
+/**
+ * Libera las mesas cuya atención lleva abierta más de 4 horas:
+ * la atención pasa a ANULADA (no se cobra) y la mesa vuelve a estar disponible.
+ * Los pedidos para llevar (sin mesa) no se tocan. Devuelve las atenciones liberadas.
+ */
+export async function liberarMesasVencidas(ahora = Date.now()) {
+  const limite = ahora - MAX_OCUPACION_MS;
+  let liberadas = [];
+
+  if (isPostgres) {
+    const res = await pool.query(
+      `UPDATE atencion SET estado = 'ANULADA', cerrada_en = now()
+       WHERE mesa_id IS NOT NULL
+         AND estado IN ('ABIERTA', 'POR_COBRAR')
+         AND abierta_en < to_timestamp($1 / 1000.0)
+       RETURNING id, mesa_id`,
+      [limite]
+    );
+    liberadas = res.rows.map(r => ({ id: Number(r.id), mesaId: Number(r.mesa_id) }));
+  } else if (memState) {
+    for (const a of memState.atenciones) {
+      if (a.mesaId && (a.estado === "ABIERTA" || a.estado === "POR_COBRAR") && a.abiertaEn < limite) {
+        a.estado = "ANULADA";
+        a.cerradaEn = ahora;
+        liberadas.push({ id: a.id, mesaId: a.mesaId });
+      }
+    }
+  }
+
+  for (const l of liberadas) {
+    try {
+      await registrarAuditoria({
+        usuario: "Sistema",
+        accion: "Mesa liberada automáticamente",
+        detalle: `Atención #${l.id} (mesa id ${l.mesaId}) superó las 4 horas de ocupación`
+      });
+    } catch (e) { /* la auditoría no debe impedir liberar la mesa */ }
+  }
+  return liberadas;
+}
+
 export async function getEstado(sedeFiltro = null) {
+  try {
+    await liberarMesasVencidas();
+  } catch (e) {
+    console.error("No se pudieron liberar mesas vencidas:", e.message);
+  }
   if (!isPostgres) {
     const atencionesActivas = memState.atenciones.filter(a => a.estado === "ABIERTA" || a.estado === "POR_COBRAR");
     const usuariosList = (memState.usuarios || USUARIOS_BASE).map(u => ({
@@ -793,6 +842,10 @@ export async function autenticarUsuario(username, password) {
 
 // Operaciones de negocio
 export async function abrirAtencion({ mesaId, mozoId, comensales, nombreRef, sede }) {
+  // Si la mesa quedó ocupada más de 4 horas, se libera antes de abrir una nueva atención
+  if (mesaId) {
+    try { await liberarMesasVencidas(); } catch (e) { /* continuar */ }
+  }
   if (isPostgres) {
     const client = await pool.connect();
     try {
