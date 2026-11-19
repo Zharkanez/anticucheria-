@@ -739,14 +739,28 @@ function campana(){
 
 /* Cola de cocina en orden de llegada, para que el mozo vea en qué puesto va su pedido */
 function vColaCocina(){
-  var cola = colaCocina(V.sede).map(function(g, idx){ return {g:g, pos:idx+1}; });
+  // Mismos colores que los botones de cocina: rojo en espera → amarillo en preparación → verde listo
+  var ESTADO_COLA = {
+    ESPERA: {titulo:"En espera",      borde:"var(--ladrillo)", fondo:"#FBEDE8", texto:"var(--ladrillo)", vacio:"No hay pedidos esperando."},
+    PREP:   {titulo:"En preparación", borde:"#E9B44C",          fondo:"#FDF5E1", texto:"#9A6410",         vacio:"Nada en la parrilla ahora."},
+    LISTO:  {titulo:"Listo · recoger", borde:"var(--verde)",    fondo:"var(--verde-2)", texto:"var(--verde)", vacio:"Nada listo por recoger."}
+  };
+  function estadoDe(g){
+    if(g.items.every(function(i){ return i.estado==="LISTO"; })) return "LISTO";
+    if(g.items.some(function(i){ return i.estado==="EN_PREPARACION"; })) return "PREP";
+    return g.items.some(function(i){ return i.estado==="PENDIENTE"; }) ? "ESPERA" : "LISTO";
+  }
+  var puesto = 0;
+  var cola = colaKds(V.sede).map(function(g){
+    var e = estadoDe(g);
+    return {g:g, est:e, pos: e==="LISTO" ? null : ++puesto};   // el puesto cuenta solo lo que falta preparar
+  });
+  var enCola = cola.filter(function(x){ return x.est!=="LISTO"; }).length;
   var mios = cola.filter(function(x){ return esMio(mozoDe(x.g.at, x.g.com)); });
   var ver = V.colaFiltro==="mios" ? mios : cola;
-  var prep = ver.filter(function(x){ return x.g.items.some(function(i){ return i.estado==="EN_PREPARACION"; }); });
-  var esp = ver.filter(function(x){ return prep.indexOf(x)<0; });
   var h = '<div class="card sec"><div class="sec-h">'+
     '<span class="lbl">Cola de cocina</span>'+
-    '<span class="cnt">'+cola.length+' en cola</span>'+
+    '<span class="cnt">'+enCola+' en cola</span>'+
     (mios.length ? '<span class="cnt" style="background:var(--verde-2); color:var(--verde)">'+mios.length+' tuyo(s)</span>' : '')+
     '<span class="sp"></span>'+
     '<div class="seg"><button type="button" data-cola="todos" aria-pressed="'+(V.colaFiltro!=="mios")+'">Todos</button>'+
@@ -754,13 +768,15 @@ function vColaCocina(){
   if(!cola.length){
     return h + '<div class="vacio-sec">Cocina al día: no hay pedidos en espera.</div></div>';
   }
-  function columna(titulo, color, lista, vacio){
-    var c = '<div class="cola-col"><h4 style="--c:'+color+'"><i></i>'+titulo+' · '+lista.length+'</h4><div class="cola-lista">';
-    if(!lista.length) c += '<div class="vacio-sec">'+vacio+'</div>';
+  function columna(clave){
+    var e = ESTADO_COLA[clave];
+    var lista = ver.filter(function(x){ return x.est===clave; });
+    var c = '<div class="cola-col"><h4 style="--c:'+e.borde+'; color:'+e.texto+'"><i></i>'+e.titulo+' · '+lista.length+'</h4><div class="cola-lista">';
+    if(!lista.length) c += '<div class="vacio-sec">'+e.vacio+'</div>';
     lista.forEach(function(x){
       var mid = mozoDe(x.g.at, x.g.com), mio = esMio(mid);
-      c += '<div class="ccard '+(mio?'mio':'otro')+'" style="--c:'+colorMozo(mid)+'">'+
-        '<div class="pos">'+x.pos+'<small>puesto</small></div>'+
+      c += '<div class="ccard '+(mio?'mio':'otro')+'" style="--c:'+e.borde+'; --bg:'+e.fondo+'; --tx:'+e.texto+'">'+
+        '<div class="pos">'+(x.pos ? x.pos+'<small>puesto</small>' : '✓<small>listo</small>')+'</div>'+
         '<div class="dst">'+esc(destino(x.g.at))+' <span class="muted" style="font-weight:400; font-size:12.5px">Ronda '+x.g.com.n+'</span> '+chipMozo(mid)+'</div>'+
         '<div class="tm">'+mins(x.g.com.creadaEn)+' min</div>'+
         '<div class="its">'+x.g.items.map(function(i){ return '<b>'+i.cant+'×</b> '+esc(i.nombre)+(i.obs?' <span class="muted">« '+esc(i.obs)+' »</span>':''); }).join(' · ')+'</div>'+
@@ -768,10 +784,7 @@ function vColaCocina(){
     });
     return c + '</div></div>';
   }
-  h += '<div class="cola-cols">'+
-    columna("En preparación", "var(--azul)", prep, "Nada en la parrilla ahora.")+
-    columna("En espera", "var(--ambar)", esp, "No hay pedidos esperando.")+
-    '</div>';
+  h += '<div class="cola-cols">'+columna("ESPERA")+columna("PREP")+columna("LISTO")+'</div>';
   return h + '</div>';
 }
 
