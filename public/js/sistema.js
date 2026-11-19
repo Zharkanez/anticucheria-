@@ -165,6 +165,10 @@ var API = {
     this._ultimoHash = this.calcularHash(S);
     return await this.req("/api/items/estado", "POST", { ids: ids, nuevoEstado: nuevoEstado });
   },
+  async estadoProducto(id, estado) {
+    this.bloquearSync(600);
+    return await this.req("/api/productos/" + id + "/estado", "POST", { estado: estado });
+  },
   async anularItem(id, motivo, usuario) {
     this.bloquearSync(900);
     this._ultimoHash = this.calcularHash(S);
@@ -651,7 +655,7 @@ var ESTADOS = {PENDIENTE:["b-pend","Pendiente"], EN_PREPARACION:["b-prep","En pr
 function badge(e){ var x=ESTADOS[e]; return '<span class="badge '+x[0]+'">'+x[1]+'</span>'; }
 
 /* ══════════════════ VISTA ══════════════════ */
-var V = {user:null, sede:1, vista:"salon", tab:"dash", mesaId:null, mesaRef:null, colaFiltro:"todos", cat:0, borrador:[], kdsModo:"pedido",
+var V = {user:null, sede:1, vista:"salon", kdsAgot:false, tab:"dash", mesaId:null, mesaRef:null, colaFiltro:"todos", cat:0, borrador:[], kdsModo:"pedido",
   tkAbierto:false, filtros:{desde:"", hasta:"", q:"", metodo:""}, qProd:"", verArchivados:false};
 
 function barraPrueba(){
@@ -1008,11 +1012,22 @@ function vCocina(){
       '<button type="button" data-modo="pedido" aria-pressed="'+(V.kdsModo==="pedido")+'">Por pedido</button>'+
       '<button type="button" data-modo="producto" aria-pressed="'+(V.kdsModo==="producto")+'">Por producto</button>'+
     '</div><span class="sp"></span>'+
+    '<button class="btn o sm" id="btnKdsAgot" type="button" style="border-color:#4A3A2B; color:#C9B9A6">'+
+      (V.kdsAgot ? 'Cerrar agotados' : 'Agotados ('+S.productos.filter(function(p){return p.estado==="AGOTADO";}).length+')')+'</button>'+
     '<span style="font-family:Barlow Condensed,sans-serif; letter-spacing:.14em; text-transform:uppercase; font-size:13px; color:#9C8A76">'+
       cuenta("PENDIENTE")+' pendientes · '+cuenta("EN_PREPARACION")+' en preparación · '+cuenta("LISTO")+' listos</span>'+
     '<button class="btn o sm" id="btnSalir" type="button" style="border-color:#4A3A2B; color:#C9B9A6">Salir</button>'+
     '</div>';
 
+  if(V.kdsAgot){
+    var cartaK = S.productos.filter(function(p){ return p.estado!=="INACTIVO"; });
+    h += '<div class="kagot"><div class="kagot-t">Toca un producto para marcarlo <b>agotado</b> o volver a ofrecerlo. Los mozos lo ven al instante.</div><div class="kagot-g">';
+    cartaK.forEach(function(p){
+      var ag = p.estado==="AGOTADO";
+      h += '<button type="button" class="kag'+(ag?' on':'')+'" data-agotar="'+p.id+'">'+esc(p.nombre)+'<small>'+(ag?'Agotado · tocar para reactivar':'Disponible')+'</small></button>';
+    });
+    h += '</div></div>';
+  }
   if(!cola.length){ return h + '<div class="fin">Cocina al día · no hay pedidos pendientes</div></div>'; }
 
   if(V.kdsModo==="producto"){
@@ -1497,7 +1512,9 @@ function modalCancelar(ids){
           return '<button type="button" class="btn sm'+(k?' o':'')+'" data-mot="'+(k===2?'otro':esc(m))+'" aria-pressed="'+(k===0)+'">'+esc(m)+'</button>';
         }).join('')+
       '</div>'+
-      '<input id="cnOtro" placeholder="Escribe el motivo" autocomplete="off" style="margin-top:8px; display:none"></div>',
+      '<input id="cnOtro" placeholder="Escribe el motivo" autocomplete="off" style="margin-top:8px; display:none"></div>'+
+    '<label id="cnAgotBox" style="display:flex; gap:8px; align-items:center; font-size:14px; cursor:pointer">'+
+      '<input type="checkbox" id="cnAgot" checked style="width:auto"> Marcar también como <b>agotado</b> en la carta</label>',
     '<button class="btn o" type="button" id="cnNo">No, volver</button>'+
     '<button class="btn" type="button" id="cnOk" style="background:var(--rojo)">Sí, cancelar pedido</button>');
   var motSel = "No hay (se acabó)";
@@ -1508,6 +1525,7 @@ function modalCancelar(ids){
       var on = x===b; x.setAttribute("aria-pressed", on); x.classList.toggle("o", !on);
     });
     el("cnOtro").style.display = motSel==="otro" ? "" : "none";
+    el("cnAgotBox").style.display = motSel==="No hay (se acabó)" ? "flex" : "none";
     if(motSel==="otro") el("cnOtro").focus();
   });
   el("cnNo").addEventListener("click", cerrarModal);
@@ -1518,6 +1536,13 @@ function modalCancelar(ids){
       if(!motivo){ el("cnOtro").focus(); return; }
     }
     var btn = el("cnOk"); btn.disabled = true;
+    if(motivo==="No hay (se acabó)" && el("cnAgot").checked){
+      var vistos = {};
+      sel.forEach(function(x){
+        var pr = x.it.productoId ? prod(x.it.productoId) : null;
+        if(pr && pr.estado==="ACTIVO" && !vistos[pr.id]){ vistos[pr.id] = 1; marcarAgotado(pr, "AGOTADO", true); }
+      });
+    }
     var res = await API.cancelarItems(sel.map(function(x){ return Number(x.it.id); }), motivo);
     cerrarModal();
     if(!res || !res.ok){ toast("No se pudo cancelar", "Revisa la conexión e inténtalo otra vez.", true); return; }
@@ -2041,6 +2066,7 @@ function enlazar(){
     V.sede = +b.dataset.sede; V.mesaId=null; V.borrador=[]; if(V.vista==="mesa") V.vista="salon";
     render();
   });
+  var ka = el("btnKdsAgot"); if(ka) ka.addEventListener("click", function(){ V.kdsAgot = !V.kdsAgot; render(); });
   var k = el("kdsSw");
   if(k) k.addEventListener("click", function(e){
     var b = e.target.closest("button"); if(!b) return; V.kdsModo = b.dataset.modo; render();
@@ -2135,11 +2161,19 @@ function onClick(e){
   if(d.agotar!==undefined){
     var p = prod(+d.agotar);
     if(!p || p.estado==="INACTIVO") return;
-    p.estado = p.estado==="ACTIVO" ? "AGOTADO" : "ACTIVO";
-    auditar(p.estado==="AGOTADO"?"Producto agotado":"Producto reactivado", p.nombre);
-    toast(p.estado==="AGOTADO"?"Marcado agotado":"Reactivado", p.nombre);
-    return render();
+    return marcarAgotado(p, p.estado==="ACTIVO" ? "AGOTADO" : "ACTIVO");
   }
+}
+
+/* Botón rápido "Agotado" (CC-001): se guarda en el servidor y llega al instante a todas las tablets */
+function marcarAgotado(p, estado, silencioso){
+  var antes = p.estado;
+  p.estado = estado;
+  if(!silencioso) toast(estado==="AGOTADO" ? "Marcado agotado" : "Disponible otra vez", p.nombre+(estado==="AGOTADO" ? " ya no se puede pedir" : ""));
+  render();
+  API.estadoProducto(p.id, estado).then(function(r){
+    if(!r || !r.ok){ p.estado = antes; render(); toast("No se guardó", "No se pudo marcar "+p.nombre+". Revisa la conexión.", true); }
+  });
 }
 
 function sumar(pid, delta){

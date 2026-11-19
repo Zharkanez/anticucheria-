@@ -1604,6 +1604,33 @@ export async function guardarProducto(p) {
   }
 }
 
+/**
+ * Botón rápido de "Agotado" (control de cambios CC-001): marca un producto como AGOTADO o lo
+ * reactiva. No toca productos archivados (INACTIVO). Devuelve el producto o null si no aplica.
+ */
+export async function cambiarEstadoProducto({ id, estado, usuario }) {
+  if (estado !== "AGOTADO" && estado !== "ACTIVO") throw new Error("Estado no válido");
+  let p = null;
+  if (isPostgres) {
+    const r = await pool.query(
+      `UPDATE producto SET estado = $1 WHERE id = $2 AND estado <> 'INACTIVO' RETURNING id, nombre, estado`,
+      [estado, id]
+    );
+    p = r.rows[0] ? { id: Number(r.rows[0].id), nombre: r.rows[0].nombre, estado: r.rows[0].estado } : null;
+  } else {
+    const x = memState.productos.find(q => Number(q.id) === Number(id));
+    if (x && x.estado !== "INACTIVO") { x.estado = estado; p = { id: Number(x.id), nombre: x.nombre, estado }; }
+  }
+  if (p) {
+    await registrarAuditoria({
+      usuario,
+      accion: estado === "AGOTADO" ? "Producto agotado" : "Producto reactivado",
+      detalle: p.nombre
+    });
+  }
+  return p;
+}
+
 export async function eliminarProducto(id) {
   if (isPostgres) {
     const client = await pool.connect();

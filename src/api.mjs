@@ -9,6 +9,7 @@ import {
   asignarPrecios,
   emitirComprobante,
   guardarProducto,
+  cambiarEstadoProducto,
   eliminarProducto,
   guardarUsuario,
   cambiarPasswordUsuario,
@@ -33,6 +34,7 @@ const PERMISO = {
   precios:       ["ADMIN", "CAJA"],
   cobrar:        ["ADMIN", "CAJA"],
   productos:     ["ADMIN"],
+  agotar:        ["ADMIN", "COCINA", "MOZO"],
   usuarios:      ["ADMIN"],
   reset:         ["ADMIN"],
 };
@@ -315,6 +317,26 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, id });
     } catch (err) {
       if (/imagen|foto|demasiado grande/i.test(err.message)) sendJson(res, 400, { error: err.message });
+      else sendError(res, err);
+    }
+    return true;
+  }
+
+  // 12b. Botón rápido "Agotado" / reactivar (admin, cocina o mozo)
+  if (ruta.startsWith("/api/productos/") && ruta.endsWith("/estado") && metodo === "POST") {
+    if (!permite("agotar")) return true;
+    try {
+      const id = parseInt(ruta.split("/")[3], 10);
+      const { estado } = await leerJson(req);
+      const p = await cambiarEstadoProducto({ id, estado, usuario: sesion.nombre });
+      if (!p) {
+        sendJson(res, 404, { error: "Producto no disponible" });
+        return true;
+      }
+      broadcastEvent("producto_actualizado", p);
+      sendJson(res, 200, { ok: true, producto: p });
+    } catch (err) {
+      if (/no válido/.test(err.message)) sendJson(res, 400, { error: err.message });
       else sendError(res, err);
     }
     return true;
