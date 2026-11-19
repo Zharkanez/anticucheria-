@@ -1128,9 +1128,6 @@ export async function agregarComanda({ atencionId, lineas, usuarioId }) {
         let precioDef = l.precioDef !== undefined ? l.precioDef : !!precio;
         let nombre = l.nombre;
         let est = l.est || "PARRILLA";
-        let estadoInicial = est === "BARRA" ? "ENTREGADO" : "PENDIENTE";
-        let listoEn = est === "BARRA" ? new Date() : null;
-        let entregadoEn = est === "BARRA" ? new Date() : null;
 
         if (l.pid) {
           const pRes = await client.query("SELECT nombre, precio, estacion FROM producto WHERE id = $1", [l.pid]);
@@ -1140,9 +1137,12 @@ export async function agregarComanda({ atencionId, lineas, usuarioId }) {
             precio = p.precio;
             precioDef = true;
             est = p.estacion;
-            estadoInicial = est === "BARRA" ? "ENTREGADO" : "PENDIENTE";
           }
         }
+        // Las bebidas (BARRA) no pasan por cocina: quedan LISTAS para que el mozo las lleve
+        const estadoInicial = est === "BARRA" ? "LISTO" : "PENDIENTE";
+        const listoEn = est === "BARRA" ? new Date() : null;
+        const entregadoEn = null;
 
         await client.query(
           `INSERT INTO comanda_item
@@ -1175,11 +1175,11 @@ export async function agregarComanda({ atencionId, lineas, usuarioId }) {
         cant: l.cant,
         obs: l.obs || null,
         est: p ? p.est : "PARRILLA",
-        estado: (p && p.est === "BARRA") ? "ENTREGADO" : "PENDIENTE",
+        estado: (p && p.est === "BARRA") ? "LISTO" : "PENDIENTE",
         creadoEn: Date.now(),
         listoEn: (p && p.est === "BARRA") ? Date.now() : null,
         iniciadoEn: null,
-        entregadoEn: (p && p.est === "BARRA") ? Date.now() : null,
+        entregadoEn: null,
         minObj: p ? p.min : 15
       };
       c.items.push(it);
@@ -1189,7 +1189,20 @@ export async function agregarComanda({ atencionId, lineas, usuarioId }) {
   }
 }
 
+// Cada estado solo se alcanza desde el anterior (igual que TRANSICIONES en public/js/dominio.js).
+// Así un producto ya recogido (ENTREGADO) nunca vuelve a "Listo", ni uno anulado revive.
+export const ESTADO_PREVIO = {
+  EN_PREPARACION: ["PENDIENTE"],
+  LISTO: ["EN_PREPARACION"],
+  ENTREGADO: ["LISTO"]
+};
+
+/** Mueve los ítems al nuevo estado. Los que no están en el estado previo correcto se ignoran.
+ *  Devuelve los ids que realmente cambiaron. */
 export async function moverItems({ ids, nuevoEstado }) {
+  const desde = ESTADO_PREVIO[nuevoEstado];
+  const lista = (ids || []).map(Number).filter(Boolean);
+  if (!desde || !lista.length) return [];
   if (isPostgres) {
     const client = await pool.connect();
     try {
@@ -1198,28 +1211,31 @@ export async function moverItems({ ids, nuevoEstado }) {
       else if (nuevoEstado === "LISTO") timeField = ", listo_en = now()";
       else if (nuevoEstado === "ENTREGADO") timeField = ", entregado_en = now()";
 
-      await client.query(
-        `UPDATE comanda_item SET estado = $1 ${timeField} WHERE id = ANY($2::bigint[])`,
-        [nuevoEstado, ids]
+      const res = await client.query(
+        `UPDATE comanda_item SET estado = $1 ${timeField}
+         WHERE id = ANY($2::bigint[]) AND estado = ANY($3::text[]) RETURNING id`,
+        [nuevoEstado, lista, desde]
       );
-      return true;
+      return res.rows.map(r => Number(r.id));
     } finally {
       client.release();
     }
   } else {
+    const movidos = [];
     memState.atenciones.forEach(a => {
       a.comandas.forEach(c => {
         c.items.forEach(i => {
-          if (ids.includes(i.id)) {
+          if (lista.includes(Number(i.id)) && desde.includes(i.estado)) {
             i.estado = nuevoEstado;
             if (nuevoEstado === "EN_PREPARACION") i.iniciadoEn = Date.now();
             if (nuevoEstado === "LISTO") i.listoEn = Date.now();
             if (nuevoEstado === "ENTREGADO") i.entregadoEn = Date.now();
+            movidos.push(Number(i.id));
           }
         });
       });
     });
-    return true;
+    return movidos;
   }
 }
 

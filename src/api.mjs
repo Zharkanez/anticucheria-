@@ -218,9 +218,9 @@ export async function handleApiRequest(req, res) {
     if (!permite("moverItems")) return true;
     try {
       const { ids, nuevoEstado } = await leerJson(req);
-      await moverItems({ ids, nuevoEstado });
-      broadcastEvent("items_actualizados", { ids, nuevoEstado });
-      sendJson(res, 200, { ok: true });
+      const movidos = await moverItems({ ids, nuevoEstado });
+      if (movidos.length) broadcastEvent("items_actualizados", { ids: movidos, nuevoEstado });
+      sendJson(res, 200, { ok: true, movidos, ignorados: (ids || []).length - movidos.length });
     } catch (err) {
       sendError(res, err);
     }

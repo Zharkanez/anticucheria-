@@ -112,6 +112,7 @@ test.describe("Mesas y cancelaciones", async () => {
     const at = await db.abrirAtencion({ mesaId: 24, mozoId: 4, comensales: 2, sede: 1 });
     await db.agregarComanda({ atencionId: at, lineas: [{ pid: 1, cant: 2 }], usuarioId: 4 });
     const [it] = items(at);
+    await db.moverItems({ ids: [it.id], nuevoEstado: "EN_PREPARACION" });
     await db.moverItems({ ids: [it.id], nuevoEstado: "LISTO" });
 
     const r = await pedir("/api/items/cancelar", {
