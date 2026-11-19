@@ -57,8 +57,15 @@ var LS = "cecis_sistema_v2";
 
 /* ══════════════════ CAPA DE API Y BASE DE DATOS DINÁMICA ══════════════════ */
 var SES_KEY = "cecis_sesion";
+/* Cola de envíos: si el Wi-Fi se corta al enviar una comanda, se guarda en la tablet
+   (localStorage) y se reenvía sola cuando vuelve la señal. Así no se pierde ningún pedido. */
+var COLA_KEY = "cecis_cola_envios";
+function leerCola(){ try{ return JSON.parse(localStorage.getItem(COLA_KEY) || "[]"); }catch(e){ return []; } }
+function guardarCola(c){ try{ localStorage.setItem(COLA_KEY, JSON.stringify(c)); }catch(e){} }
 var API = {
   token: null,
+  red: false,       // true si la última petición falló por falta de conexión
+  offline: false,
   _es: null,
   activo: false,
   isPostgres: false,
@@ -79,6 +86,7 @@ var API = {
         opt.body = JSON.stringify(body);
       }
       var res = await fetch(url, opt);
+      this.red = false;
       if (res.status === 401 && this.token && url !== "/api/auth/login") {
         cerrarSesion("Tu sesión expiró. Vuelve a iniciar sesión.");
         return null;
@@ -86,7 +94,61 @@ var API = {
       if (!res.ok) return null;
       return await res.json();
     } catch (e) {
+      this.red = true;
       return null;
+    }
+  },
+  marcarOffline(v) {
+    if (this.offline === v) return;
+    this.offline = v;
+    if (V.user) render();
+  },
+  encolar(op) {
+    var c = leerCola();
+    op.cuando = Date.now();
+    c.push(op);
+    guardarCola(c);
+    this.marcarOffline(true);
+    if (V.user) render();
+  },
+  /* Ejecuta un envío pendiente. Devuelve false si sigue sin conexión. */
+  async ejecutar(op) {
+    var r = null;
+    if (op.tipo === "pedidoMesa") {
+      var a = await this.req("/api/atenciones", "POST", { mesaId: op.mesaId, mozoId: op.mozoId, comensales: op.comensales, sede: op.sede });
+      if (!a && this.red) return false;
+      var atId = a && a.id;
+      if (!atId) {
+        // La mesa ya tenía cuenta abierta: se agrega el pedido a esa cuenta
+        var e = await this.req("/api/estado");
+        if (!e && this.red) return false;
+        var ex = e && e.s ? e.s.atenciones.filter(function(x){ return Number(x.mesaId) === Number(op.mesaId); })[0] : null;
+        atId = ex && ex.id;
+      }
+      if (!atId) return true;
+      op.tipo = "comanda"; op.atencionId = atId;   // si ahora falla, queda pendiente solo la comanda
+    }
+    if (op.tipo === "comanda") {
+      r = await this.req("/api/atenciones/" + op.atencionId + "/comandas", "POST", { lineas: op.lineas });
+    } else if (op.tipo === "mover") {
+      r = await this.req("/api/items/estado", "POST", { ids: op.ids, nuevoEstado: op.nuevo });
+    }
+    return !(!r && this.red);
+  },
+  async vaciarCola() {
+    if (this._vaciando) return false;
+    this._vaciando = true;
+    try {
+      var c = leerCola(), enviados = 0;
+      while (c.length) {
+        var ok = await this.ejecutar(c[0]);
+        if (!ok) { guardarCola(c); this.marcarOffline(true); return false; }
+        c.shift(); guardarCola(c); enviados++;
+      }
+      if (enviados) toast("Conexión recuperada", enviados + " envío(s) guardados en la tablet ya llegaron al sistema");
+      return true;
+    } finally {
+      this._vaciando = false;
     }
   },
   async login(user, password) {
@@ -106,10 +168,14 @@ var API = {
   async sincronizar(forzar) {
     if (!this.token) return;
     if (!forzar && this.estaBloqueado()) return;
+    // Primero se envía lo que quedó guardado sin conexión; si no, el servidor lo pisaría
+    if (leerCola().length && !(await this.vaciarCola())) return;
     var data = await this.req("/api/estado");
+    if (!data && this.red) { this.marcarOffline(true); return; }
     if (!forzar && this.estaBloqueado()) return;
     if (data && data.ok && data.s) {
       this.activo = true;
+      this.marcarOffline(false);
       this.isPostgres = !!data.isPostgres;
       var hash = this.calcularHash(data.s);
       if (!forzar && hash === this._ultimoHash) {
@@ -156,14 +222,18 @@ var API = {
   async agregarComanda(atencionId, lineas, usuarioId) {
     this.bloquearSync(900);
     this._ultimoHash = this.calcularHash(S);
-    return await this.req("/api/atenciones/" + atencionId + "/comandas", "POST", {
+    var r = await this.req("/api/atenciones/" + atencionId + "/comandas", "POST", {
       lineas: lineas, usuarioId: usuarioId
     });
+    if (!r && this.red) { this.encolar({ tipo: "comanda", atencionId: atencionId, lineas: lineas }); return { ok: true, enCola: true }; }
+    return r;
   },
   async moverItems(ids, nuevoEstado) {
     this.bloquearSync(900);
     this._ultimoHash = this.calcularHash(S);
-    return await this.req("/api/items/estado", "POST", { ids: ids, nuevoEstado: nuevoEstado });
+    var r = await this.req("/api/items/estado", "POST", { ids: ids, nuevoEstado: nuevoEstado });
+    if (!r && this.red) { this.encolar({ tipo: "mover", ids: ids, nuevo: nuevoEstado }); return { ok: true, enCola: true }; }
+    return r;
   },
   async estadoProducto(id, estado) {
     this.bloquearSync(600);
@@ -231,6 +301,13 @@ var API = {
       var self = this;
       var es = new EventSource("/api/events?token=" + encodeURIComponent(this.token));
       this._es = es;
+      es.onerror = function() {
+        // Si el navegador cerró el canal (corte de red o reinicio del servidor), se reabre solo
+        if (es.readyState === 2) {
+          self._es = null;
+          setTimeout(function(){ self.iniciarSSE(); }, 5000);
+        }
+      };
       es.onmessage = function() {
         if (!self.estaBloqueado()) self.sincronizar(false);
       };
@@ -733,11 +810,17 @@ function cabecera(extra){
         return '<button type="button" data-sede="'+s.id+'" aria-pressed="'+(Number(V.sede)===Number(s.id))+'">'+esc(s.nombre)+'</button>';
       }).join("")+'</div>'
       : '<span class="chip"><i></i>'+esc(sedeDe(V.sede).nombre)+'</span>')+
-    '<span class="sp"></span>'+ (extra||'') + ' ' + campana() + dbBadge +
+    '<span class="sp"></span>'+ avisoConexion() + (extra||'') + ' ' + campana() + dbBadge +
     '<button class="btn o sm" id="btnSalir" type="button">Salir</button>'+
   '</div>';
 }
 
+function avisoConexion(){
+  var n = leerCola().length;
+  if(!API.offline && !n) return '';
+  return '<span class="chip" style="border-color:var(--rojo); color:var(--rojo)" title="Los pedidos se guardan en la tablet y se envían solos al volver la señal">'+
+    (API.offline ? '⚠ Sin conexión' : '⏳ Enviando')+(n ? ' · '+n+' guardado(s) en la tablet' : '')+'</span> ';
+}
 function campana(){
   if(!esAdministracion()) return '';
   var n = notifPendientes(V.sede).length;
@@ -1014,7 +1097,7 @@ function vCocina(){
     '<div class="sw" id="kdsSw">'+
       '<button type="button" data-modo="pedido" aria-pressed="'+(V.kdsModo==="pedido")+'">Por pedido</button>'+
       '<button type="button" data-modo="producto" aria-pressed="'+(V.kdsModo==="producto")+'">Por producto</button>'+
-    '</div><span class="sp"></span>'+
+    '</div><span class="sp"></span>'+ avisoConexion() +
     '<button class="btn o sm" id="btnKdsAgot" type="button" style="border-color:#4A3A2B; color:#C9B9A6">'+
       (V.kdsAgot ? 'Cerrar agotados' : 'Agotados ('+S.productos.filter(function(p){return p.estado==="AGOTADO";}).length+')')+'</button>'+
     '<span style="font-family:Barlow Condensed,sans-serif; letter-spacing:.14em; text-transform:uppercase; font-size:13px; color:#9C8A76">'+
@@ -1516,10 +1599,11 @@ function modalFueraCarta(){
     '<div class="f-row"><label>¿Qué pidió el cliente?</label>'+
     '<input id="fcTxt" placeholder="Ej. Rachi con mollejitas" autocomplete="off"></div>'+
     '<div class="f-row"><label>Cantidad</label><input id="fcCant" type="number" value="1" min="1" max="20"></div>'+
-    '<div class="f-row"><label>Nota para cocina (opcional)</label><input id="fcObs" autocomplete="off"></div>',
+    '<div class="f-row"><label>Nota para cocina (opcional)</label><input id="fcObs" autocomplete="off">'+chipsNota()+'</div>',
     '<button class="btn o" type="button" id="fcNo">Cancelar</button>'+
     '<button class="btn" type="button" id="fcOk">Agregar a la ronda</button>');
   el("fcNo").addEventListener("click", cerrarModal);
+  enlazarChipsNota("fcObs");
   el("fcOk").addEventListener("click", function(){
     var t = el("fcTxt").value.trim();
     if(!t){ el("fcTxt").focus(); return; }
@@ -1528,14 +1612,42 @@ function modalFueraCarta(){
   });
 }
 
+var NOTAS_RAPIDAS = ["Sin ají","Poco ají","Sin sal","Poca sal","Bien cocido","Término medio","Sin cebolla","Para llevar"];
+function chipsNota(){
+  return '<div class="notas-r" id="notasR">'+NOTAS_RAPIDAS.map(function(n){
+    return '<button type="button" data-nr="'+esc(n)+'">'+esc(n)+'</button>';
+  }).join("")+'</div>';
+}
+/* Tocar una nota la agrega al texto; tocarla otra vez la quita */
+function enlazarChipsNota(inputId){
+  var box = el("notasR"), inp = el(inputId);
+  if(!box || !inp) return;
+  function marcar(){
+    [].forEach.call(box.children, function(b){
+      b.setAttribute("aria-pressed", inp.value.toLowerCase().indexOf(b.dataset.nr.toLowerCase())>=0);
+    });
+  }
+  box.addEventListener("click", function(e){
+    var b = e.target.closest("[data-nr]"); if(!b) return;
+    var partes = inp.value.split(",").map(function(x){ return x.trim(); }).filter(Boolean);
+    var k = partes.map(function(x){ return x.toLowerCase(); }).indexOf(b.dataset.nr.toLowerCase());
+    if(k>=0) partes.splice(k,1); else partes.push(b.dataset.nr);
+    inp.value = partes.join(", ");
+    marcar();
+  });
+  inp.addEventListener("input", marcar);
+  marcar();
+}
+
 function modalNota(idx){
   var b = V.borrador[idx];
   abrirModal("Nota para cocina",
     '<div class="f-row"><label>'+esc(b.pid?prod(b.pid).nombre:b.libre)+'</label>'+
-    '<input id="ntTxt" value="'+esc(b.obs||"")+'" placeholder="Ej. uno sin mucha sal" autocomplete="off"></div>',
+    '<input id="ntTxt" value="'+esc(b.obs||"")+'" placeholder="Ej. uno sin mucha sal" autocomplete="off">'+chipsNota()+'</div>',
     '<button class="btn o" type="button" id="ntNo">Cancelar</button>'+
     '<button class="btn" type="button" id="ntOk">Guardar</button>');
   el("ntNo").addEventListener("click", cerrarModal);
+  enlazarChipsNota("ntTxt");
   el("ntOk").addEventListener("click", function(){
     b.obs = el("ntTxt").value.trim()||null; cerrarModal(); render();
   });
@@ -1688,9 +1800,10 @@ function modalCobrar(atId){
     '<div class="f-row"><label>Documento</label><div class="split">'+
     '<select id="cliTipo" style="width:110px"><option>DNI</option><option>RUC</option><option>CE</option></select>'+
     '<input id="cliNum" style="flex:1" autocomplete="off" placeholder="Número"></div></div></div>';
-  c += '<div class="f-row"><label>Método de pago</label><select id="pgMetodo">'+
-    METODOS.map(function(m){return '<option>'+m+'</option>';}).join("")+'</select></div>';
-  c += '<div class="f-row"><label>Monto recibido</label><input id="pgMonto" type="number" step="0.5" value="'+total+'"></div>';
+  c += '<div class="f-row"><label>Pago · puedes combinar métodos (ej. Efectivo + Yape)</label>'+
+    '<div id="pgRows"></div>'+
+    '<button type="button" class="btn o sm" id="pgAdd" style="margin-top:6px">+ Otro método</button>'+
+    '<div id="pgRes" style="margin-top:8px; font-size:14px"></div></div>';
   c += '<div class="card" style="background:var(--crema-2)"><div class="split" style="justify-content:space-between">'+
     '<span class="lbl">Total a cobrar</span><b style="font-family:Alfa Slab One,serif; font-size:24px">'+sol(total)+'</b></div>'+
     '<div class="muted" style="font-size:12.5px; margin-top:6px">Incluye IGV. La boleta no lo desglosa.</div></div>';
@@ -1698,6 +1811,51 @@ function modalCobrar(atId){
     '<button class="btn o" type="button" id="cbNo">Cancelar</button>'+
     '<button class="btn g" type="button" id="cbOk">Emitir y cobrar</button>');
   el("cbNo").addEventListener("click", cerrarModal);
+  var pagosM = [{metodo:"Efectivo", monto:total}];
+  function r2(n){ return Math.round(n*100)/100; }
+  function cuentas(){
+    var suma = r2(pagosM.reduce(function(s,p){ return s+(Number(p.monto)||0); },0));
+    var efectivo = r2(pagosM.filter(function(p){return p.metodo==="Efectivo";}).reduce(function(s,p){ return s+(Number(p.monto)||0); },0));
+    return {suma:suma, falta:r2(total-suma), vuelto:r2(Math.max(0, suma-total)), efectivo:efectivo};
+  }
+  function pintarResumen(){
+    var k = cuentas(), h;
+    if(k.falta > 0.005) h = '<b style="color:var(--rojo)">Falta cobrar '+sol(k.falta)+'</b>';
+    else if(k.vuelto > 0.005 && k.vuelto > k.efectivo + 0.005) h = '<b style="color:var(--rojo)">Solo el efectivo puede dar vuelto. Ajusta los montos.</b>';
+    else if(k.vuelto > 0.005) h = '<b style="color:var(--verde)">Vuelto: '+sol(k.vuelto)+'</b>';
+    else h = '<b style="color:var(--verde)">Pago completo ✓</b>';
+    if(pagosM.length>1) h = pagosM.map(function(p){ return esc(p.metodo)+' '+sol(Number(p.monto)||0); }).join(' + ')+' · '+h;
+    el("pgRes").innerHTML = h;
+  }
+  function pintarPagos(){
+    el("pgRows").innerHTML = pagosM.map(function(p, i){
+      return '<div class="split" style="margin-bottom:6px; flex-wrap:nowrap">'+
+        '<select data-pm="'+i+'" style="width:150px">'+METODOS.map(function(m){
+          return '<option'+(m===p.metodo?' selected':'')+'>'+m+'</option>'; }).join("")+'</select>'+
+        '<input data-pv="'+i+'" type="number" step="0.5" min="0" value="'+p.monto+'" style="flex:1">'+
+        (pagosM.length>1 ? '<button type="button" class="btn o sm" data-px="'+i+'" title="Quitar">✕</button>' : '')+
+        '</div>';
+    }).join("");
+    pintarResumen();
+  }
+  el("pgRows").addEventListener("input", function(e){
+    var i = e.target.dataset.pv; if(i===undefined) return;
+    pagosM[+i].monto = parseFloat(e.target.value)||0; pintarResumen();
+  });
+  el("pgRows").addEventListener("change", function(e){
+    var i = e.target.dataset.pm; if(i===undefined) return;
+    pagosM[+i].metodo = e.target.value; pintarResumen();
+  });
+  el("pgRows").addEventListener("click", function(e){
+    var b = e.target.closest("[data-px]"); if(!b) return;
+    pagosM.splice(+b.dataset.px, 1); pintarPagos();
+  });
+  el("pgAdd").addEventListener("click", function(){
+    var usados = pagosM.map(function(p){ return p.metodo; });
+    var libre = METODOS.filter(function(m){ return usados.indexOf(m)<0; })[0] || "Yape";
+    pagosM.push({metodo:libre, monto:Math.max(0, cuentas().falta)}); pintarPagos();
+  });
+  pintarPagos();
   Array.prototype.forEach.call(document.getElementsByName("dc"), function(r){
     r.addEventListener("change", function(){ el("boxCli").style.display = r.value==="si"&&r.checked ? "block":"none"; });
   });
@@ -1721,10 +1879,22 @@ function modalCobrar(atId){
     if(tipo==="FACTURA" && (!cli || cli.tipo!=="RUC")){
       toast("Factura sin RUC","Una factura exige RUC del cliente.",true); return;
     }
-    var monto = parseFloat(el("pgMonto").value)||total;
-    var pagos = [{metodo:el("pgMetodo").value, monto:Math.min(monto,total)}];
+    var k = cuentas();
+    if(k.falta > 0.005){ toast("Pago incompleto", "Falta cobrar "+sol(k.falta)+".", true); return; }
+    if(k.vuelto > k.efectivo + 0.005){ toast("Revisa los montos", "Solo el efectivo puede dar vuelto.", true); return; }
+    // Lo que se registra es lo que queda en caja: el vuelto se descuenta del efectivo
+    var resto = k.vuelto;
+    var pagos = pagosM.map(function(p){ return {metodo:p.metodo, monto:r2(Number(p.monto)||0)}; });
+    for(var j=pagos.length-1; j>=0 && resto>0.005; j--){
+      if(pagos[j].metodo!=="Efectivo") continue;
+      var quita = Math.min(pagos[j].monto, resto); pagos[j].monto = r2(pagos[j].monto-quita); resto = r2(resto-quita);
+    }
+    pagos = pagos.filter(function(p){ return p.monto > 0; });
     var cp = emitirComprobante(at, tipo, cli, pagos);
-    API.emitirComprobante(at.id, tipo, cli, pagos, V.user ? V.user.id : 1);
+    API.emitirComprobante(at.id, tipo, cli, pagos, V.user ? V.user.id : 1).then(function(r){
+      if(!r){ toast("No se registró el cobro", "El servidor no lo aceptó o no hay conexión. Revisa en «Por cobrar».", true); API.sincronizar(true); }
+    });
+    if(k.vuelto > 0.005) toast("Vuelto", "Entregar "+sol(k.vuelto)+" en efectivo");
     auditar("Comprobante emitido", cp.serie+"-"+String(cp.numero).padStart(6,"0")+" · "+sol(cp.total));
     cerrarModal();
     toast("Cobrado", destino(at)+" · "+sol(total)+" · la mesa quedó libre");
@@ -2277,7 +2447,14 @@ function enviar(){
   var lineas = V.borrador.map(function(b){ return {pid:b.pid, libre:b.libre, cant:b.cant, obs:b.obs}; });
   var c = agregarComanda(at, lineas, V.user.id);
   (at._listo || Promise.resolve({id: at.id})).then(function(res){
-    if(res && res.id) return API.agregarComanda(Number(res.id), lineas, V.user.id);
+    if(res && res.id) return API.agregarComanda(Number(res.id), lineas, V.user.id).then(function(r){
+      if(r && r.enCola) toast("Sin conexión", "El pedido quedó guardado en la tablet y se enviará solo al volver la señal.", true);
+    });
+    if(API.red && at.mesaId){
+      API.encolar({tipo:"pedidoMesa", mesaId:at.mesaId, mozoId:V.user.id, comensales:at.comensales, sede:V.sede, lineas:lineas});
+      toast("Sin conexión", "El pedido quedó guardado en la tablet y se enviará solo al volver la señal.", true);
+      return;
+    }
     toast("No se pudo enviar", "No se pudo abrir la mesa en el servidor. Inténtalo otra vez.", true);
   });
   var fc = c.items.filter(function(i){return !i.precioDef;});
@@ -2371,6 +2548,13 @@ setInterval(function(){
   var modal = el("modal");
   if(V.user && (V.vista==="salon"||V.vista==="mesa") && !(modal && modal.innerHTML)) render();
 }, 20000);
+function reintentarEnvios(){
+  if(!API.token) return;
+  API.sincronizar(true);
+  if(!API._es) API.iniciarSSE();
+}
+window.addEventListener("online", reintentarEnvios);
+setInterval(function(){ if(leerCola().length || API.offline) reintentarEnvios(); }, 10000);
 setInterval(function(){
   if(V.user && (V.vista==="cocina"||V.vista==="salon"||V.vista==="admin"||V.vista==="mesa")){
     API.sincronizar(false);

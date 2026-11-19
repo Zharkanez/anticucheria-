@@ -1426,6 +1426,28 @@ export async function asignarPrecios({ precios, usuario }) {
   }
 }
 
+// Métodos de pago aceptados (igual que METODOS en public/js/sistema.js)
+export const METODOS_PAGO = ["Efectivo", "Yape", "Plin", "Tarjeta", "Transferencia"];
+
+/**
+ * Pago mixto (ej. parte en Efectivo y parte en Yape). Cada pago debe tener un método válido
+ * y un monto positivo, y entre todos deben sumar el total de la cuenta (con 5 céntimos de tolerancia).
+ * Devuelve los pagos normalizados a 2 decimales.
+ */
+export function validarPagos(pagos, total) {
+  if (!Array.isArray(pagos) || !pagos.length) throw new Error("Pago inválido: indica al menos un método de pago");
+  const limpios = pagos.map(p => ({ metodo: String(p && p.metodo || ""), monto: Math.round(Number(p && p.monto) * 100) / 100 }));
+  for (const p of limpios) {
+    if (!METODOS_PAGO.includes(p.metodo)) throw new Error("Pago inválido: método desconocido " + p.metodo);
+    if (!(p.monto > 0)) throw new Error("Pago inválido: cada monto debe ser mayor a cero");
+  }
+  const suma = limpios.reduce((s, p) => s + p.monto, 0);
+  if (Math.abs(suma - Number(total)) > 0.05) {
+    throw new Error(`Pago inválido: los pagos suman S/ ${suma.toFixed(2)} y la cuenta es S/ ${Number(total).toFixed(2)}`);
+  }
+  return limpios;
+}
+
 export async function emitirComprobante({ atencionId, tipo, cliente, pagos, usuarioId }) {
   if (isPostgres) {
     const client = await pool.connect();
@@ -1457,6 +1479,7 @@ export async function emitirComprobante({ atencionId, tipo, cliente, pagos, usua
       const total = lineas.reduce((s, l) => s + parseFloat(l.importe), 0);
       const base = Math.round((total / 1.18) * 100) / 100;
       const igv = Math.round((total - base) * 100) / 100;
+      pagos = validarPagos(pagos, total);
 
       const cpRes = await client.query(
         `INSERT INTO comprobante
@@ -1510,8 +1533,6 @@ export async function emitirComprobante({ atencionId, tipo, cliente, pagos, usua
   } else {
     const at = memState.atenciones.find(a => a.id === atencionId);
     if (!at) return null;
-    const cpId = memState._seq.cp++;
-    const corrNum = ++memState.correl[at.sede];
     const lineas = [];
     at.comandas.forEach(c => {
       c.items.forEach(i => {
@@ -1523,6 +1544,9 @@ export async function emitirComprobante({ atencionId, tipo, cliente, pagos, usua
     const total = lineas.reduce((s, l) => s + l.importe, 0);
     const base = Math.round((total / 1.18) * 100) / 100;
     const igv = Math.round((total - base) * 100) / 100;
+    pagos = validarPagos(pagos, total);
+    const cpId = memState._seq.cp++;
+    const corrNum = ++memState.correl[at.sede];
 
     const cp = {
       id: cpId,

@@ -444,6 +444,12 @@ tbody tr{transition:background .18s}
 .btn.am{background:#E9B44C; border-color:#E9B44C; color:#1A120C}
 .btn.am:hover{background:#F2C463; border-color:#F2C463}
 
+/* ── Notas rápidas para cocina ("sin ají", etc.) ── */
+.notas-r{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+.notas-r button{border:1px solid var(--linea-2); background:var(--blanco); color:var(--tinta-2); border-radius:999px;
+  padding:5px 11px; font-family:inherit; font-weight:600; font-size:13px; cursor:pointer}
+.notas-r button[aria-pressed="true"]{background:var(--ladrillo); border-color:var(--ladrillo); color:#fff}
+
 /* ── Cocina: panel rápido de agotados ── */
 .kagot{background:var(--carbon-2); border:1px solid #3A2B21; border-radius:6px; padding:12px 14px; margin-bottom:14px}
 .kagot-t{color:#C9B9A6; font-size:13.5px; margin-bottom:10px}

@@ -303,7 +303,8 @@ export async function handleApiRequest(req, res) {
       broadcastEvent("comprobante_emitido", cp);
       sendJson(res, 201, { ok: true, comprobante: cp });
     } catch (err) {
-      sendError(res, err);
+      if (/^Pago inválido/.test(err.message)) sendJson(res, 400, { error: err.message });
+      else sendError(res, err);
     }
     return true;
   }
