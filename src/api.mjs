@@ -15,6 +15,7 @@ import {
   cambiarPasswordUsuario,
   eliminarUsuario,
   registrarAuditoria,
+  buscarAuditoria,
   cancelarItems,
   resolverNotificacion,
   resetDatabase,
@@ -36,6 +37,7 @@ const PERMISO = {
   productos:     ["ADMIN"],
   agotar:        ["ADMIN", "COCINA", "MOZO"],
   usuarios:      ["ADMIN"],
+  verAuditoria:  ["ADMIN", "CAJA"],
   reset:         ["ADMIN"],
 };
 
@@ -364,6 +366,23 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 200, { ok: true });
     } catch (err) {
       sendError(res, err);
+    }
+    return true;
+  }
+
+  // 14a. Buscar en auditoría por fechas (y texto opcional)
+  if (ruta === "/api/auditoria" && metodo === "GET") {
+    if (!permite("verAuditoria")) return true;
+    try {
+      const r = await buscarAuditoria({
+        desde: url.searchParams.get("desde"),
+        hasta: url.searchParams.get("hasta"),
+        q: url.searchParams.get("q")
+      });
+      sendJson(res, 200, { ok: true, ...r });
+    } catch (err) {
+      if (/no válido/.test(err.message)) sendJson(res, 400, { error: err.message });
+      else sendError(res, err);
     }
     return true;
   }

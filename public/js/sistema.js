@@ -194,6 +194,9 @@ var API = {
       atencionId: atencionId, tipo: tipo, cliente: cliente, pagos: pagos, usuarioId: usuarioId
     });
   },
+  async buscarAuditoria(desde, hasta, q) {
+    return await this.req("/api/auditoria?desde=" + desde + "&hasta=" + hasta + (q ? "&q=" + encodeURIComponent(q) : ""));
+  },
   async auditar(accion, detalle, usuario) {
     this.bloquearSync(600);
     return await this.req("/api/auditoria", "POST", { accion: accion, detalle: detalle, usuario: usuario });
@@ -253,9 +256,9 @@ function actualizarBadgeBd(){
     d.insertBefore(b, d.firstChild);
   }
   b.className = "badge " + (API.isPostgres ? "b-listo" : "b-prep");
-  b.textContent = API.isPostgres ? "PostgreSQL" : "Motor Dinámico";
+  b.textContent = API.isPostgres ? "Conectado" : "Motor Dinámico";
   b.style.marginRight = "8px";
-  b.title = API.isPostgres ? "Conectado a base de datos PostgreSQL" : "Modo local reactivo";
+  b.title = API.isPostgres ? "Conectado a la base de datos (PostgreSQL)" : "Modo local reactivo";
 }
 
 function nuevoEstado(){
@@ -655,7 +658,7 @@ var ESTADOS = {PENDIENTE:["b-pend","Pendiente"], EN_PREPARACION:["b-prep","En pr
 function badge(e){ var x=ESTADOS[e]; return '<span class="badge '+x[0]+'">'+x[1]+'</span>'; }
 
 /* ══════════════════ VISTA ══════════════════ */
-var V = {user:null, sede:1, vista:"salon", kdsAgot:false, tab:"dash", mesaId:null, mesaRef:null, colaFiltro:"todos", cat:0, borrador:[], kdsModo:"pedido",
+var V = {user:null, sede:1, vista:"salon", aud:{desde:"", hasta:"", q:"", clave:"", res:null, cargando:false, error:false}, kdsAgot:false, tab:"dash", mesaId:null, mesaRef:null, colaFiltro:"todos", cat:0, borrador:[], kdsModo:"pedido",
   tkAbierto:false, filtros:{desde:"", hasta:"", q:"", metodo:""}, qProd:"", verArchivados:false};
 
 function barraPrueba(){
@@ -723,7 +726,7 @@ function enlazarLogin(){
 /* ── cabecera ── */
 function cabecera(extra){
   var u=V.user, multi = u.multi;
-  var dbBadge = API.isPostgres ? '<span class="chip" style="border-color:var(--verde);color:var(--verde)" title="Base de datos PostgreSQL"><i></i>PostgreSQL</span>' : '';
+  var dbBadge = API.isPostgres ? '<span class="chip" style="border-color:var(--verde);color:var(--verde)" title="Conectado a la base de datos (PostgreSQL)"><i></i>Conectado</span>' : '';
   return '<div class="top">'+
     '<div class="marca"><img src="'+LOGO+'" alt=""><div><b>Cecis</b><span>'+esc(u.nombre)+' · '+u.rol+'</span></div></div>'+
     (multi ? '<div class="sede-sw" id="sedeSw">'+SEDES.map(function(s){
@@ -1433,15 +1436,68 @@ function tabUsers(){
   return h;
 }
 
+/* Auditoría: se busca en la base de datos por rango de fechas (y texto opcional).
+   Por defecto muestra el día de hoy. */
+function rangoAud(){
+  var f = V.aud;
+  if(!f.desde) f.desde = hoyISO();
+  if(!f.hasta) f.hasta = f.desde;
+  if(f.hasta < f.desde){ var t = f.desde; f.desde = f.hasta; f.hasta = t; }
+  var d = new Date(f.desde+"T00:00:00").getTime();
+  var h = new Date(f.hasta+"T00:00:00").getTime() + 86400000;   // hasta incluye todo ese día
+  return {desde:d, hasta:h, clave:d+"|"+h+"|"+f.q.trim().toLowerCase()+"|"+((S.auditoria||[]).length)};
+}
+function cargarAuditoria(){
+  var r = rangoAud(), f = V.aud;
+  if(f.cargando && f.clave===r.clave) return;
+  f.clave = r.clave; f.cargando = true; f.error = false;
+  API.buscarAuditoria(r.desde, r.hasta, f.q.trim()).then(function(res){
+    if(f.clave !== r.clave) return;           // llegó tarde: ya se pidió otro rango
+    f.cargando = false;
+    if(res && res.ok){ f.res = res; } else { f.res = null; f.error = true; }
+    if(V.vista==="admin" && V.tab==="aud"){
+      // Si estaba escribiendo en el buscador, el cursor se queda donde estaba
+      var foco = document.activeElement && document.activeElement.id==="audQ" ? el("audQ").selectionStart : -1;
+      render();
+      var n = el("audQ");
+      if(foco>=0 && n){ n.focus(); try{ n.setSelectionRange(foco, foco); }catch(e){} }
+    }
+  });
+}
 function tabAud(){
+  var f = V.aud, r = rangoAud();
+  if(f.clave !== r.clave) cargarAuditoria();
   var h = '<h2 class="tit">Auditoría</h2><p class="sub">Toda acción sensible queda registrada en la base de datos con usuario y hora.</p>';
-  if(!S.auditoria || !S.auditoria.length) return h+'<div class="card"><div class="vacio">Sin movimientos todavía. Anula un ítem o cambia un precio para verlo aquí.</div></div>';
+  h += '<div class="card" style="margin-bottom:16px"><div class="lbl">Buscar por fecha</div>'+
+    '<div class="filtros">'+
+    '<div><label>Desde</label><input type="date" id="audDesde" value="'+esc(f.desde)+'" max="'+hoyISO()+'"></div>'+
+    '<div><label>Hasta</label><input type="date" id="audHasta" value="'+esc(f.hasta)+'" max="'+hoyISO()+'"></div>'+
+    '<div style="flex:1.6; min-width:190px"><label>Usuario, acción o detalle (opcional)</label>'+
+      '<input type="search" id="audQ" value="'+esc(f.q)+'" placeholder="Ej. Carlos, anulado, Mesa 04"></div>'+
+    '</div><div class="split" style="margin-top:10px">'+
+    '<button class="btn o sm" type="button" data-aud-rango="0">Hoy</button>'+
+    '<button class="btn o sm" type="button" data-aud-rango="1">Ayer</button>'+
+    '<button class="btn o sm" type="button" data-aud-rango="7">Últimos 7 días</button>'+
+    '<button class="btn o sm" type="button" data-aud-rango="30">Últimos 30 días</button></div></div>';
+
+  var titulo = f.desde===f.hasta ? fechaLarga(f.desde) : fechaLarga(f.desde)+' al '+fechaLarga(f.hasta);
+  if(f.error) return h + '<div class="card"><div class="vacio">No se pudo cargar la auditoría. Revisa la conexión e inténtalo otra vez.</div></div>';
+  if(!f.res) return h + '<div class="card"><div class="vacio">Buscando movimientos del '+esc(titulo)+'…</div></div>';
+  var lista = f.res.registros;
+  h += '<p class="sub" style="margin:0 0 8px">'+lista.length+' movimiento(s) · '+esc(titulo)+(f.q.trim()?' · «'+esc(f.q.trim())+'»':'')+
+    (f.cargando ? ' · actualizando…' : '')+'</p>';
+  if(f.res.hayMas) h += '<div class="aviso">Se muestran los 500 movimientos más recientes de este rango. Acorta las fechas para ver el resto.</div>';
+  if(!lista.length) return h + '<div class="card"><div class="vacio">No hay movimientos en esas fechas.</div></div>';
   h += '<div class="tw"><table><thead><tr><th>Hora</th><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>';
-  var lista = S.auditoria.slice().sort(function(a, b){ return Number(b.cuando) - Number(a.cuando); });
   lista.forEach(function(a){
     h += '<tr><td>'+hora(a.cuando)+'</td><td class="muted">'+fechaCorta(a.cuando)+'</td><td>'+esc(a.usuario)+'</td><td><b>'+esc(a.accion)+'</b></td><td>'+esc(a.detalle)+'</td></tr>';
   });
   return h + '</tbody></table></div>';
+}
+function fechaLarga(iso){
+  var p = String(iso).split("-");
+  var meses = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
+  return p.length===3 ? Number(p[2])+" "+meses[Number(p[1])-1]+" "+p[0] : iso;
 }
 
 /* ══════════════════ MODALES ══════════════════ */
@@ -2082,6 +2138,20 @@ function enlazar(){
     e2.addEventListener("change", function(){ leerFiltros(); render(); });
     if(id==="fQ") e2.addEventListener("input", function(){ leerFiltros(); render(); });
   });
+  ["audDesde","audHasta"].forEach(function(id){
+    var e4 = el(id); if(!e4) return;
+    e4.addEventListener("change", function(){
+      V.aud.desde = el("audDesde").value || hoyISO(); V.aud.hasta = el("audHasta").value || V.aud.desde; render();
+    });
+  });
+  var aq = el("audQ");
+  if(aq) aq.addEventListener("input", function(){
+    clearTimeout(V.aud._t);
+    V.aud._t = setTimeout(function(){
+      V.aud.q = aq.value; var pos = aq.selectionStart; render();
+      var n = el("audQ"); if(n){ n.focus(); try{ n.setSelectionRange(pos,pos); }catch(e){} }
+    }, 350);
+  });
   var bn = el("btnNuevoProd"); if(bn) bn.addEventListener("click", function(){ modalProducto(null); });
   var bu = el("btnNuevoUsuario"); if(bu) bu.addEventListener("click", function(){ modalUsuario(null); });
   var ba = el("btnArch"); if(ba) ba.addEventListener("click", function(){ V.verArchivados=!V.verArchivados; render(); });
@@ -2102,7 +2172,7 @@ function onClick(e){
     "[data-tab],[data-iniciar],[data-listo],[data-iniciar-grupo],[data-listo-grupo],[data-cerrar],[data-cerrar-grupo],[data-entregar],"+
     "[data-precios],[data-cobrar],[data-ver-comp],[data-precio-prod],[data-agotar],"+
     "[data-edit-prod],[data-borrar-prod],[data-restaurar],"+
-    "[data-edit-user],[data-pass-user],[data-toggle-user],[data-del-user],[data-cancelar],[data-notif],[data-cola]");
+    "[data-edit-user],[data-pass-user],[data-toggle-user],[data-del-user],[data-cancelar],[data-notif],[data-aud-rango],[data-cola]");
   if(!t) {
     if(e.target.id==="btnNuevoUsuario") return modalUsuario(null);
     if(e.target.id==="btnEnviar") return enviar();
@@ -2124,6 +2194,12 @@ function onClick(e){
     V.borrador = []; V.tkAbierto=false; V.vista="mesa"; return render();
   }
   if(d.at!==undefined){ V.mesaId = +d.at; V.mesaRef = null; V.borrador=[]; V.vista="mesa"; return render(); }
+  if(d.audRango!==undefined){
+    var dias = +d.audRango;
+    if(dias===1){ V.aud.desde = V.aud.hasta = menosDias(1); }
+    else { V.aud.hasta = hoyISO(); V.aud.desde = dias ? menosDias(dias-1) : hoyISO(); }
+    return render();
+  }
   if(d.cancelar!==undefined){ return modalCancelar(String(d.cancelar).split(",").map(Number)); }
   if(d.notif!==undefined){ return resolverNotif(+d.notif, d.accion); }
   if(d.cat!==undefined){ V.cat = +d.cat; return render(); }

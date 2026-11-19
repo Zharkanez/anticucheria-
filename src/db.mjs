@@ -883,7 +883,8 @@ export async function getEstado(sedeFiltro = null) {
     const itemsRes = await client.query("SELECT id, comanda_id as \"comandaId\", producto_id as \"productoId\", descripcion_libre as libre, nombre_snapshot as nombre, precio_unitario as precio, precio_definido as \"precioDef\", cantidad as cant, observacion as obs, estacion as est, estado, EXTRACT(EPOCH FROM creado_en)*1000 as \"creadoEn\", EXTRACT(EPOCH FROM listo_en)*1000 as \"listoEn\", EXTRACT(EPOCH FROM iniciado_en)*1000 as \"iniciadoEn\", EXTRACT(EPOCH FROM entregado_en)*1000 as \"entregadoEn\", EXTRACT(EPOCH FROM anulado_en)*1000 as \"anuladoEn\", motivo_anulacion as motivo FROM comanda_item ORDER BY id");
     const compRes = await client.query("SELECT id, sede_id as sede, atencion_id as \"atencionId\", tipo, serie, numero, cliente_nombre as \"clienteNombre\", cliente_tipo_doc as \"clienteTipo\", cliente_doc as \"clienteNum\", base_imponible as base, igv, total, EXTRACT(EPOCH FROM emitido_en)*1000 as \"emitidoEn\", detalles, pagos FROM comprobante ORDER BY id DESC LIMIT 200");
     const corrRes = await client.query("SELECT sede_id, ultimo_numero FROM correlativo WHERE tipo = 'BOLETA'");
-    const audRes = await client.query("SELECT id, usuario, accion, detalle, EXTRACT(EPOCH FROM cuando)*1000 as cuando FROM auditoria ORDER BY id ASC LIMIT 200");
+    // Los 200 movimientos MÁS RECIENTES (antes se cargaban los 200 más antiguos y lo nuevo no aparecía)
+    const audRes = await client.query("SELECT * FROM (SELECT id, usuario, accion, detalle, EXTRACT(EPOCH FROM cuando)*1000 as cuando FROM auditoria ORDER BY id DESC LIMIT 200) t ORDER BY id ASC");
     const usuariosRes = await client.query(`
       SELECT u.id, u.sede_id as sede, r.codigo as rol, u.nombres, u.apellidos, u.username as user, u.activo,
              (r.codigo = 'ADMIN' OR r.codigo = 'CAJA') as multi,
@@ -1356,6 +1357,42 @@ export async function registrarAuditoria({ accion, detalle, usuario }) {
     memState.auditoria.push(entrada);
     return entrada;
   }
+}
+
+/**
+ * Búsqueda en auditoría por rango de fechas (desde/hasta en milisegundos; hasta es exclusivo)
+ * y texto opcional en usuario, acción o detalle. Devuelve lo más reciente primero.
+ */
+export const LIMITE_AUDITORIA = 500;
+export async function buscarAuditoria({ desde, hasta, q }) {
+  const d = Number(desde), h = Number(hasta);
+  if (!Number.isFinite(d) || !Number.isFinite(h) || h <= d) throw new Error("Rango de fechas no válido");
+  const texto = String(q || "").trim().toLowerCase();
+  let filas;
+  if (isPostgres) {
+    const params = [d, h];
+    let filtro = "";
+    if (texto) {
+      params.push("%" + texto + "%");
+      filtro = " AND (lower(usuario) LIKE $3 OR lower(accion) LIKE $3 OR lower(detalle) LIKE $3)";
+    }
+    const res = await pool.query(
+      `SELECT id, usuario, accion, detalle, EXTRACT(EPOCH FROM cuando)*1000 as cuando
+       FROM auditoria
+       WHERE cuando >= to_timestamp($1 / 1000.0) AND cuando < to_timestamp($2 / 1000.0)${filtro}
+       ORDER BY cuando DESC, id DESC LIMIT ${LIMITE_AUDITORIA + 1}`,
+      params
+    );
+    filas = res.rows.map(a => ({ id: Number(a.id), usuario: a.usuario, accion: a.accion, detalle: a.detalle, cuando: Number(a.cuando) }));
+  } else {
+    filas = memState.auditoria
+      .filter(a => a.cuando >= d && a.cuando < h)
+      .filter(a => !texto || (a.usuario + " " + a.accion + " " + a.detalle).toLowerCase().includes(texto))
+      .sort((x, y) => y.cuando - x.cuando)
+      .slice(0, LIMITE_AUDITORIA + 1);
+  }
+  const hayMas = filas.length > LIMITE_AUDITORIA;
+  return { registros: filas.slice(0, LIMITE_AUDITORIA), hayMas };
 }
 
 export async function asignarPrecios({ precios, usuario }) {
