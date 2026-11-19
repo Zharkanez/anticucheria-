@@ -818,6 +818,34 @@ export async function resolverNotificacion({ id, accion, usuario }) {
   return { ok: true, estado };
 }
 
+/**
+ * Unidades vendidas de cada producto, contadas en la base de datos: todo lo pedido y no anulado,
+ * incluidas las cuentas ya cobradas (antes solo se contaban las cuentas abiertas y al cobrar
+ * el contador volvía a cero). No cuenta las mesas liberadas sin cobrar (atención ANULADA).
+ */
+export async function vendidosPorProducto() {
+  const r = {};
+  if (isPostgres) {
+    const res = await pool.query(
+      `SELECT ci.producto_id AS id, SUM(ci.cantidad)::int AS n
+       FROM comanda_item ci
+       JOIN comanda c ON c.id = ci.comanda_id
+       JOIN atencion a ON a.id = c.atencion_id
+       WHERE ci.producto_id IS NOT NULL AND ci.estado <> 'ANULADO' AND a.estado <> 'ANULADA'
+       GROUP BY ci.producto_id`
+    );
+    for (const row of res.rows) r[Number(row.id)] = Number(row.n);
+    return r;
+  }
+  for (const a of memState.atenciones) {
+    if (a.estado === "ANULADA") continue;
+    for (const c of a.comandas) for (const i of c.items) {
+      if (i.productoId && i.estado !== "ANULADO") r[Number(i.productoId)] = (r[Number(i.productoId)] || 0) + Number(i.cant);
+    }
+  }
+  return r;
+}
+
 export async function getEstado(sedeFiltro = null) {
   try {
     await liberarMesasVencidas();
@@ -839,7 +867,9 @@ export async function getEstado(sedeFiltro = null) {
     }));
     const notificaciones = await listarNotificaciones();
     const { _seq, ...publico } = memState;
-    return { ...publico, usuarios: usuariosList, atenciones: atencionesActivas, notificaciones, isPostgres: false };
+    const vendidos = await vendidosPorProducto();
+    const productos = memState.productos.map(p => ({ ...p, vendidos: vendidos[Number(p.id)] || 0 }));
+    return { ...publico, productos, usuarios: usuariosList, atenciones: atencionesActivas, notificaciones, isPostgres: false };
   }
 
   try {
@@ -865,6 +895,7 @@ export async function getEstado(sedeFiltro = null) {
 
     client.release();
     const notificaciones = await listarNotificaciones();
+    const vendidos = await vendidosPorProducto();
 
     // Mapear comandas e items a atenciones
     const itemsPorComanda = {};
@@ -967,7 +998,8 @@ export async function getEstado(sedeFiltro = null) {
         est: p.est,
         estado: p.estado,
         img: p.img,
-        min: p.min ? Number(p.min) : 15
+        min: p.min ? Number(p.min) : 15,
+        vendidos: vendidos[Number(p.id)] || 0
       })),
       atenciones,
       comprobantes,

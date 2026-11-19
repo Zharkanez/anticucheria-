@@ -135,7 +135,7 @@ var API = {
       return a.id + ":" + a.estado + ":" + a.mesaId + "[" + its.join(",") + "]";
     }).join("|");
     var prodStr = (s.productos || []).map(function(p){
-      return p.id + ":" + p.precio + ":" + p.estado + ":" + (p.img ? p.img.length + p.img.slice(-12) : "");
+      return p.id + ":" + p.precio + ":" + p.estado + ":" + (p.vendidos || 0) + ":" + (p.img ? p.img.length + p.img.slice(-12) : "");
     }).join("|");
     var userStr = (s.usuarios || []).map(function(u){
       return u.id + ":" + u.user + ":" + u.rol + ":" + u.sede + ":" + u.activo;
@@ -1241,8 +1241,12 @@ function tabCobrar(){
 }
 
 function catNombre(id){ var c=S.cats.filter(function(x){return Number(x.id)===Number(id);})[0]; return c?c.nombre:"—"; }
+/* Unidades vendidas: las cuenta el servidor en la base de datos (cuentas cobradas y abiertas),
+   así el número no vuelve a cero cuando se cobra una mesa. */
 function vecesVendido(pid){
-  var n=0;
+  var p = prod(pid);
+  if(p && p.vendidos != null) return Number(p.vendidos);
+  var n=0;   // sin datos del servidor (aún no sincroniza): se cuenta lo que hay en pantalla
   S.atenciones.forEach(function(a){ itemsDe(a).forEach(function(i){
     if(Number(i.productoId)===Number(pid) && i.estado!=="ANULADO") n += i.cant; }); });
   return n;
