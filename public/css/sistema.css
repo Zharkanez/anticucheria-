@@ -234,6 +234,7 @@ img{display:block; max-width:100%}
 .kcard{background:var(--carbon-2); border:1px solid #3A2B21; border-left:5px solid var(--ambar);
   border-radius:4px; padding:15px 16px 16px}
 .kcard.prep{border-left-color:var(--azul)}
+.kcard.listo{border-left-color:var(--verde)}
 .kcard .hd{display:flex; justify-content:space-between; align-items:baseline; gap:10px; margin-bottom:4px}
 .kcard .dest{font-family:"Alfa Slab One",serif; font-weight:400; font-size:21px; color:#FBF3E6; text-transform:uppercase}
 .kcard .min{font-family:"Barlow Condensed",sans-serif; font-size:14px; font-weight:700; letter-spacing:.1em}
@@ -437,3 +438,7 @@ tbody tr{transition:background .18s}
   border-radius:4px; background:var(--c, var(--verde)); color:#fff; white-space:nowrap}
 .kcard .chip-mozo{margin-left:6px; vertical-align:middle}
 .rcard .rt span.chip-mozo{display:inline-flex; color:#fff; font-size:11px}
+
+/* Cocina: botón amarillo del paso "En preparación" */
+.btn.am{background:#E9B44C; border-color:#E9B44C; color:#1A120C}
+.btn.am:hover{background:#F2C463; border-color:#F2C463}

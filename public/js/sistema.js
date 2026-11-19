@@ -444,6 +444,21 @@ function colaCocina(sede){
   r.sort(function(x,y){ return x.com.creadaEn - y.com.creadaEn; });
   return r;
 }
+/* Lo que ve la pantalla de cocina: lo pendiente, lo que está en preparación y lo LISTO
+   (hasta que cocina lo cierra con "Listo y cerrar" porque ya fue recogido). Las bebidas no van a cocina. */
+function colaKds(sede){
+  var r=[];
+  abiertasDe(sede).forEach(function(a){
+    a.comandas.forEach(function(c){
+      var its = c.items.filter(function(i){
+        return (i.estado==="PENDIENTE"||i.estado==="EN_PREPARACION"||i.estado==="LISTO") && i.est!=="BARRA";
+      });
+      if(its.length) r.push({at:a, com:c, items:its});
+    });
+  });
+  r.sort(function(x,y){ return x.com.creadaEn - y.com.creadaEn; });
+  return r;
+}
 function listosDe(sede){
   var r=[];
   abiertasDe(sede).forEach(function(a){
@@ -961,7 +976,8 @@ function vMesa(){
 
 /* ══════════════════ COCINA ══════════════════ */
 function vCocina(){
-  var cola = colaCocina(V.sede);
+  var cola = colaKds(V.sede);
+  function cuenta(est){ return cola.reduce(function(s,g){return s+g.items.filter(function(i){return i.estado===est;}).length;},0); }
   var h = '<div class="kds"><div class="top2">'+
     '<h2>Cocina · '+esc(sedeDe(V.sede).nombre)+'</h2>'+
     '<div class="sw" id="kdsSw">'+
@@ -969,8 +985,7 @@ function vCocina(){
       '<button type="button" data-modo="producto" aria-pressed="'+(V.kdsModo==="producto")+'">Por producto</button>'+
     '</div><span class="sp"></span>'+
     '<span style="font-family:Barlow Condensed,sans-serif; letter-spacing:.14em; text-transform:uppercase; font-size:13px; color:#9C8A76">'+
-      cola.reduce(function(s,g){return s+g.items.filter(function(i){return i.estado==="PENDIENTE";}).length;},0)+' pendientes · '+
-      cola.reduce(function(s,g){return s+g.items.filter(function(i){return i.estado==="EN_PREPARACION";}).length;},0)+' en preparación</span>'+
+      cuenta("PENDIENTE")+' pendientes · '+cuenta("EN_PREPARACION")+' en preparación · '+cuenta("LISTO")+' listos</span>'+
     '<button class="btn o sm" id="btnSalir" type="button" style="border-color:#4A3A2B; color:#C9B9A6">Salir</button>'+
     '</div>';
 
@@ -990,7 +1005,7 @@ function vCocina(){
       var g = mapa[k], m = mins(g.desde);
       h += '<div class="kcard"><div class="hd"><div class="dest">'+esc(g.nombre)+'</div>'+
         '<div class="min '+D.urgencia(m,14)+'">'+m+" min"+'</div></div>'+
-        '<div class="sub2">'+g.total+' unidades pendientes</div>';
+        '<div class="sub2">'+g.total+' unidades en cocina</div>';
       g.filas.forEach(function(f){
         h += '<div class="kitem"><span class="q">'+f.it.cant+'×</span>'+
           '<span class="n">'+esc(f.dest)+chipMozo(f.mozo)+(f.it.obs?'<em>« '+esc(f.it.obs)+' »</em>':'')+'</span>'+
@@ -998,8 +1013,10 @@ function vCocina(){
       });
       var pend = g.filas.filter(function(f){return f.it.estado==="PENDIENTE";});
       var prep = g.filas.filter(function(f){return f.it.estado==="EN_PREPARACION";});
+      var lis = g.filas.filter(function(f){return f.it.estado==="LISTO";});
       if(pend.length) h += '<button class="btn kbtn" type="button" data-iniciar-grupo="'+esc(g.nombre)+'">Iniciar los '+pend.length+'</button>';
-      if(prep.length) h += '<button class="btn g kbtn" type="button" data-listo-grupo="'+esc(g.nombre)+'">Marcar listos ('+prep.length+')</button>';
+      if(prep.length) h += '<button class="btn am kbtn" type="button" data-listo-grupo="'+esc(g.nombre)+'">⏳ En preparación ('+prep.length+') · tocar al terminar</button>';
+      if(lis.length) h += '<button class="btn g kbtn" type="button" data-cerrar-grupo="'+esc(g.nombre)+'">✓ Listo y cerrar ('+lis.length+')</button>';
       h += '</div>';
     });
     return h + '</div></div>';
@@ -1010,8 +1027,9 @@ function vCocina(){
     var m = mins(g.com.creadaEn);
     var urg = D.urgencia(m, Math.min.apply(null, g.items.map(function(i){return i.minObj||15;})));
     var enPrep = g.items.some(function(i){return i.estado==="EN_PREPARACION";});
+    var todoListo = g.items.every(function(i){return i.estado==="LISTO";});
     var mz = mozoDe(g.at, g.com);
-    h += '<div class="kcard'+(enPrep?" prep":"")+'" style="border-top:4px solid '+colorMozo(mz)+'">'+
+    h += '<div class="kcard'+(todoListo?" listo":(enPrep?" prep":""))+'" style="border-top:4px solid '+colorMozo(mz)+'">'+
       '<div class="hd"><div class="dest">'+esc(destino(g.at))+'</div>'+
       '<div class="min '+urg+'">'+m+' min</div></div>'+
       '<div class="sub2">Ronda '+g.com.n+' · '+hora(g.com.creadaEn)+chipMozo(mz)+'</div>';
@@ -1020,13 +1038,19 @@ function vCocina(){
         '<span class="n">'+esc(i.nombre)+(i.obs?'<em>⚠ '+esc(i.obs)+'</em>':'')+'</span>'+
         '<span>'+badge(i.estado)+'</span></div>';
     });
-    // Cada botón mueve solo los ítems que están en el paso correcto
+    // Tres pasos, un botón por paso (cada uno mueve solo los ítems que están en ese paso):
+    //  rojo "Iniciar" → amarillo "En preparación" (tocar al terminar) → verde "Listo y cerrar" (ya recogido)
     var idsPend = g.items.filter(function(i){return i.estado==="PENDIENTE";}).map(function(i){return i.id;});
     var idsPrep = g.items.filter(function(i){return i.estado==="EN_PREPARACION";}).map(function(i){return i.id;});
+    var idsLis = g.items.filter(function(i){return i.estado==="LISTO";}).map(function(i){return i.id;});
+    var mixto = [idsPend, idsPrep, idsLis].filter(function(x){ return x.length; }).length > 1;
+    function n(ids){ return mixto ? ' ('+ids.length+')' : ''; }
     if(idsPend.length)
-      h += '<button class="btn kbtn" type="button" data-iniciar="'+idsPend.join(",")+'">Iniciar'+(idsPrep.length?' ('+idsPend.length+')':'')+'</button>';
+      h += '<button class="btn kbtn" type="button" data-iniciar="'+idsPend.join(",")+'">Iniciar'+n(idsPend)+'</button>';
     if(idsPrep.length)
-      h += '<button class="btn g kbtn" type="button" data-listo="'+idsPrep.join(",")+'">✓ Listo'+(idsPend.length?' ('+idsPrep.length+')':'')+'</button>';
+      h += '<button class="btn am kbtn" type="button" data-listo="'+idsPrep.join(",")+'">⏳ En preparación'+n(idsPrep)+' · tocar al terminar</button>';
+    if(idsLis.length)
+      h += '<button class="btn g kbtn" type="button" data-cerrar="'+idsLis.join(",")+'">✓ Listo y cerrar'+n(idsLis)+'</button>';
     h += '</div>';
   });
   return h + '</div></div>';
@@ -2021,7 +2045,7 @@ function enlazar(){
 
 function onClick(e){
   var t = e.target.closest("[data-mesa],[data-at],[data-cat],[data-mas],[data-menos],[data-quitar],[data-nota],"+
-    "[data-tab],[data-iniciar],[data-listo],[data-iniciar-grupo],[data-listo-grupo],[data-entregar],"+
+    "[data-tab],[data-iniciar],[data-listo],[data-iniciar-grupo],[data-listo-grupo],[data-cerrar],[data-cerrar-grupo],[data-entregar],"+
     "[data-precios],[data-cobrar],[data-ver-comp],[data-precio-prod],[data-agotar],"+
     "[data-edit-prod],[data-borrar-prod],[data-restaurar],"+
     "[data-edit-user],[data-pass-user],[data-toggle-user],[data-del-user],[data-cancelar],[data-notif],[data-cola]");
@@ -2059,6 +2083,8 @@ function onClick(e){
   if(d.listo!==undefined){ moverItems(d.listo.split(",").map(Number), "LISTO"); return render(); }
   if(d.iniciarGrupo!==undefined){ moverGrupo(d.iniciarGrupo, "PENDIENTE", "EN_PREPARACION"); return render(); }
   if(d.listoGrupo!==undefined){ moverGrupo(d.listoGrupo, "EN_PREPARACION", "LISTO"); return render(); }
+  if(d.cerrar!==undefined){ moverItems(d.cerrar.split(",").map(Number), "ENTREGADO"); return render(); }
+  if(d.cerrarGrupo!==undefined){ moverGrupo(d.cerrarGrupo, "LISTO", "ENTREGADO"); return render(); }
 
   if(d.cola!==undefined){ V.colaFiltro = d.cola; return render(); }
   if(d.entregar!==undefined){
@@ -2160,7 +2186,10 @@ function moverItems(ids, nuevo){
   if(nuevo==="LISTO" && avisos.length){
     avisos.forEach(function(x){ toast("🔔 Listo", destino(x.a)+" · "+x.i.cant+"× "+x.i.nombre); });
   }
-  if(nuevo==="ENTREGADO") toast("Entregado","Marcado en la mesa.");
+  if(nuevo==="ENTREGADO"){
+    if(V.user && V.user.rol==="COCINA") toast("Pedido cerrado","Ya fue preparado y recogido.");
+    else toast("Entregado","Marcado en la mesa.");
+  }
   if(numIds.length < pedidos.length) API.sincronizar(true);
 }
 function moverGrupo(nombre, desde, hasta){
