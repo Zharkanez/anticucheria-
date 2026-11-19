@@ -377,13 +377,15 @@ function abrirAtencion(mesaId, mozoId, comensales, cuando, nombreRef){
   return a;
 }
 function atencionDeMesa(mesaId){
-  return S.atenciones.filter(function(a){ return Number(a.mesaId)===Number(mesaId) && (a.estado==="ABIERTA"||a.estado==="POR_COBRAR"); })[0];
+  return S.atenciones.filter(function(a){
+    return Number(a.mesaId)===Number(mesaId) && (a.estado==="ABIERTA"||a.estado==="POR_COBRAR") && !vencidaSinPedido(a);
+  })[0];
 }
 /* La atención que el mozo tiene en pantalla. V.mesaId es SIEMPRE el id de la atención y
    V.mesaRef el id de la mesa (null en pedidos para llevar). Ver una mesa no la ocupa. */
 function atencionActual(){
   if(V.mesaId){
-    var a = S.atenciones.filter(function(x){ return Number(x.id)===Number(V.mesaId) && (x.estado==="ABIERTA"||x.estado==="POR_COBRAR"); })[0];
+    var a = S.atenciones.filter(function(x){ return Number(x.id)===Number(V.mesaId) && (x.estado==="ABIERTA"||x.estado==="POR_COBRAR") && !vencidaSinPedido(x); })[0];
     if(a && (!V.mesaRef || Number(a.mesaId)===Number(V.mesaRef))) return a;
   }
   if(V.mesaRef) return atencionDeMesa(V.mesaRef) || null;
@@ -551,7 +553,16 @@ function ultimaActividad(at){
   });
   return t;
 }
-function restanteSinPedido(at){ return Math.max(0, MESA_SIN_PEDIDO_MIN - mins(ultimaActividad(at))); }
+function restanteSinPedido(at){
+  // Minutos que faltan, redondeados hacia arriba: nunca muestra "0 min" mientras siga ocupada
+  return Math.max(0, Math.ceil((MESA_SIN_PEDIDO_MIN*60000 - (Date.now() - ultimaActividad(at))) / 60000));
+}
+/* Misma regla que el servidor: una mesa sin pedidos se libera a los 20 minutos. El mozo la ve
+   libre en ese mismo momento, sin esperar a la siguiente sincronización. */
+function vencidaSinPedido(at){
+  return !!at && !!at.mesaId && at.estado==="ABIERTA" && !tienePedidos(at) &&
+    (Date.now() - ultimaActividad(at)) >= MESA_SIN_PEDIDO_MIN*60000;
+}
 
 /* Notificaciones para administración */
 function notifsDe(sede){ return (S.notificaciones||[]).filter(function(n){ return Number(n.sede)===Number(sede); }); }
@@ -2227,6 +2238,12 @@ render();
 if(API.token){
   API.sincronizar(true).then(function(){ API.iniciarSSE(); });
 }
+// La cuenta regresiva de las mesas sin pedido se repinta cada 20 s en lo que ve el mozo
+// (sin interrumpir si hay una ventana abierta). Al llegar a 0 la mesa se ve libre.
+setInterval(function(){
+  var modal = el("modal");
+  if(V.user && (V.vista==="salon"||V.vista==="mesa") && !(modal && modal.innerHTML)) render();
+}, 20000);
 setInterval(function(){
   if(V.user && (V.vista==="cocina"||V.vista==="salon"||V.vista==="admin"||V.vista==="mesa")){
     API.sincronizar(false);

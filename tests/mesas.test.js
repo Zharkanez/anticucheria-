@@ -135,4 +135,20 @@ test.describe("Mesas y cancelaciones", async () => {
     const liberadas = await db.liberarMesasVencidas(ahora + 21 * 60000);
     assert.ok(liberadas.some((l) => l.id === at));
   });
+
+  test("una mesa nunca tiene dos cuentas abiertas: abrirla otra vez devuelve la misma", async () => {
+    const primera = await db.abrirAtencion({ mesaId: 26, mozoId: 3, comensales: 2, sede: 1 });
+    const segunda = await db.abrirAtencion({ mesaId: 26, mozoId: 4, comensales: 2, sede: 1 });
+    assert.equal(segunda, primera);
+    const abiertas = db.memState.atenciones.filter((a) => a.mesaId === 26 && a.estado === "ABIERTA");
+    assert.equal(abiertas.length, 1);
+  });
+
+  test("si la mesa sin pedidos ya venció, abrirla crea una cuenta nueva", async () => {
+    const vieja = await db.abrirAtencion({ mesaId: 27, mozoId: 3, comensales: 2, sede: 1 });
+    buscar(vieja).abiertaEn = Date.now() - 21 * 60000;
+    const nueva = await db.abrirAtencion({ mesaId: 27, mozoId: 3, comensales: 2, sede: 1 });
+    assert.notEqual(nueva, vieja);
+    assert.equal(buscar(vieja).estado, "ANULADA");
+  });
 });

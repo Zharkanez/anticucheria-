@@ -1073,6 +1073,18 @@ export async function abrirAtencion({ mesaId, mozoId, comensales, nombreRef, sed
   // Si la mesa quedó ocupada sin pedidos más de 20 minutos, se libera antes de abrir una nueva atención
   if (mesaId) {
     try { await liberarMesasVencidas(); } catch (e) { /* continuar */ }
+    // Una mesa tiene una sola cuenta abierta: si ya la tiene (otro mozo, doble toque o reloj
+    // de la tablet adelantado), se devuelve esa misma en lugar de abrir una segunda.
+    if (isPostgres) {
+      const ya = await pool.query(
+        "SELECT id FROM atencion WHERE mesa_id = $1 AND estado IN ('ABIERTA','POR_COBRAR') ORDER BY id LIMIT 1",
+        [mesaId]
+      );
+      if (ya.rows.length) return Number(ya.rows[0].id);
+    } else {
+      const ya = memState.atenciones.find(a => Number(a.mesaId) === Number(mesaId) && (a.estado === "ABIERTA" || a.estado === "POR_COBRAR"));
+      if (ya) return ya.id;
+    }
   }
   if (isPostgres) {
     const client = await pool.connect();
