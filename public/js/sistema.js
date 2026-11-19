@@ -755,8 +755,15 @@ function salir(){
   render();
 }
 
+/* La animación de entrada de las tarjetas solo se ve al cambiar de pantalla. Cuando solo se
+   actualizan los datos (otro mozo, cocina, la cuenta regresiva...) se redibuja sin animar;
+   antes cada actualización la repetía y la pantalla parpadeaba. */
+var ultimaPantalla = "";
 function render(){
   var app = el("app");
+  var pantalla = V.user ? [V.user.id, V.vista, V.tab, V.sede, V.vista==="mesa" ? (V.mesaRef||V.mesaId) : "", V.kdsModo].join("|") : "login";
+  app.classList.toggle("sin-anim", pantalla === ultimaPantalla);
+  ultimaPantalla = pantalla;
   barraPrueba();
   if(!V.user){ app.innerHTML = vLogin(); enlazarLogin(); return; }
   if(V.vista==="cocina"){ app.innerHTML = vCocina(); }

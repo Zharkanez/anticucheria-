@@ -354,6 +354,8 @@ tbody tr{transition:background .18s}
 /* aparición escalonada de las tarjetas */
 @keyframes surge{from{opacity:0; transform:translateY(10px)} to{opacity:1; transform:none}}
 .pg .g > *, .kds .g > *{animation:surge .42s cubic-bezier(.2,.75,.25,1) both}
+/* Al actualizar datos sin cambiar de pantalla no se repite la animación (evita el parpadeo) */
+#app.sin-anim .pg .g > *, #app.sin-anim .kds .g > *{animation:none}
 .pg .g > *:nth-child(1){animation-delay:.02s}
 .pg .g > *:nth-child(2){animation-delay:.05s}
 .pg .g > *:nth-child(3){animation-delay:.08s}
