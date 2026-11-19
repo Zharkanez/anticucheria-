@@ -14,6 +14,8 @@ import {
   cambiarPasswordUsuario,
   eliminarUsuario,
   registrarAuditoria,
+  cancelarItems,
+  resolverNotificacion,
   resetDatabase,
   SEDES_BASE,
   PRODUCTOS_BASE
@@ -27,6 +29,7 @@ const PERMISO = {
   comanda:       ["ADMIN", "MOZO"],
   moverItems:    ["ADMIN", "MOZO", "COCINA"],
   anular:        ["ADMIN", "MOZO"],
+  notificaciones: ["ADMIN"],
   precios:       ["ADMIN", "CAJA"],
   cobrar:        ["ADMIN", "CAJA"],
   productos:     ["ADMIN"],
@@ -234,6 +237,41 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 200, { ok: true });
     } catch (err) {
       sendError(res, err);
+    }
+    return true;
+  }
+
+  // 9b. Cancelar un pedido ya tomado (mozo). Lo no iniciado se anula; lo que ya está
+  //     en cocina queda como solicitud. Administración recibe una notificación.
+  if (ruta === "/api/items/cancelar" && metodo === "POST") {
+    if (!permite("anular")) return true;
+    try {
+      const { ids, motivo } = await leerJson(req);
+      if (!Array.isArray(ids) || !ids.length) {
+        sendJson(res, 400, { error: "Indica qué ítems cancelar" });
+        return true;
+      }
+      const resultado = await cancelarItems({ ids, motivo, usuario: sesion.nombre, rol: sesion.rol });
+      broadcastEvent("notificacion", resultado);
+      sendJson(res, 200, { ok: true, ...resultado });
+    } catch (err) {
+      sendError(res, err);
+    }
+    return true;
+  }
+
+  // 9c. Administración responde una notificación (aprobar / rechazar / marcar leída)
+  if (ruta.startsWith("/api/notificaciones/") && ruta.endsWith("/resolver") && metodo === "POST") {
+    if (!permite("notificaciones")) return true;
+    try {
+      const id = parseInt(ruta.split("/")[3], 10);
+      const { accion } = await leerJson(req);
+      const r = await resolverNotificacion({ id, accion, usuario: sesion.nombre });
+      broadcastEvent("notificacion", { id, estado: r.estado });
+      sendJson(res, 200, r);
+    } catch (err) {
+      if (/no encontrada|no válida/.test(err.message)) sendJson(res, 400, { error: err.message });
+      else sendError(res, err);
     }
     return true;
   }

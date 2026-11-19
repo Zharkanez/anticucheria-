@@ -116,7 +116,9 @@ var API = {
         return; // Nada ha cambiado: evitar repintados y parpadeos
       }
       this._ultimoHash = hash;
+      var antes = pendientesIds();
       S = data.s;
+      avisarNotificacionesNuevas(antes);
       actualizarBadgeBd();
       render();
     }
@@ -141,7 +143,8 @@ var API = {
     var cpCount = (s.comprobantes || []).length;
     var audLen = (s.auditoria || []).length;
     var audLast = audLen ? (s.auditoria[audLen - 1].id + ":" + s.auditoria[audLen - 1].cuando) : "0";
-    return atStr + "||" + prodStr + "||" + userStr + "||" + cpCount + "||" + audLen + ":" + audLast;
+    var notStr = (s.notificaciones || []).map(function(n){ return n.id + ":" + n.estado; }).join(",");
+    return atStr + "||" + prodStr + "||" + userStr + "||" + cpCount + "||" + audLen + ":" + audLast + "||" + notStr;
   },
   async abrirAtencion(mesaId, mozoId, comensales, nombreRef, sede) {
     this.bloquearSync(900);
@@ -166,6 +169,14 @@ var API = {
     this.bloquearSync(900);
     this._ultimoHash = this.calcularHash(S);
     return await this.req("/api/items/anular", "POST", { id: id, motivo: motivo, usuario: usuario });
+  },
+  async cancelarItems(ids, motivo) {
+    this.bloquearSync(900);
+    return await this.req("/api/items/cancelar", "POST", { ids: ids, motivo: motivo });
+  },
+  async resolverNotificacion(id, accion) {
+    this.bloquearSync(600);
+    return await this.req("/api/notificaciones/" + id + "/resolver", "POST", { accion: accion });
   },
   async asignarPrecios(precios, usuario) {
     this.bloquearSync(900);
@@ -216,7 +227,7 @@ var API = {
       es.onmessage = function() {
         if (!self.estaBloqueado()) self.sincronizar(false);
       };
-      var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "usuario_actualizado", "usuario_eliminado", "base_reiniciada", "precios_asignados", "auditoria_registrada"];
+      var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "usuario_actualizado", "usuario_eliminado", "base_reiniciada", "precios_asignados", "auditoria_registrada", "notificacion", "item_anulado"];
       evts.forEach(function(ev) {
         es.addEventListener(ev, function() {
           if (!self.estaBloqueado()) {
@@ -253,6 +264,7 @@ function nuevoEstado(){
     comprobantes: [],
     jornada: {1:{abierta:true, inicial:200, desde:Date.now()}, 2:{abierta:true, inicial:150, desde:Date.now()}},
     correl: {1:147, 2:62},
+    notificaciones: [],
     auditoria: []
   };
 }
@@ -355,7 +367,8 @@ function sedeDe(id){
 function abrirAtencion(mesaId, mozoId, comensales, cuando, nombreRef){
   var mesa = mesaId ? S.mesas.filter(function(m){return Number(m.id)===Number(mesaId);})[0] : null;
   var a = {
-    id: seq.at++, sede: mesa ? Number(mesa.sede) : (usuario(mozoId).sede || 1),
+    // id temporal negativo: nunca choca con los ids reales del servidor (se reemplaza al confirmar)
+    id: -(seq.at++), sede: mesa ? Number(mesa.sede) : (usuario(mozoId).sede || 1),
     mesaId: mesaId ? Number(mesaId) : null, nombreRef: nombreRef||null, mozoId: mozoId ? Number(mozoId) : null,
     comensales: comensales ? Number(comensales) : 2, estado:"ABIERTA", abiertaEn: cuando||Date.now(),
     cerradaEn:null, comandas: []
@@ -365,6 +378,32 @@ function abrirAtencion(mesaId, mozoId, comensales, cuando, nombreRef){
 }
 function atencionDeMesa(mesaId){
   return S.atenciones.filter(function(a){ return Number(a.mesaId)===Number(mesaId) && (a.estado==="ABIERTA"||a.estado==="POR_COBRAR"); })[0];
+}
+/* La atención que el mozo tiene en pantalla. V.mesaId es SIEMPRE el id de la atención y
+   V.mesaRef el id de la mesa (null en pedidos para llevar). Ver una mesa no la ocupa. */
+function atencionActual(){
+  if(V.mesaId){
+    var a = S.atenciones.filter(function(x){ return Number(x.id)===Number(V.mesaId) && (x.estado==="ABIERTA"||x.estado==="POR_COBRAR"); })[0];
+    if(a && (!V.mesaRef || Number(a.mesaId)===Number(V.mesaRef))) return a;
+  }
+  if(V.mesaRef) return atencionDeMesa(V.mesaRef) || null;
+  return null;
+}
+/* Abre la atención de una mesa (al enviar el primer pedido o al ocuparla a mano). */
+function crearAtencionMesa(mid){
+  var m = S.mesas.filter(function(x){return Number(x.id)===Number(mid);})[0];
+  var cap = m ? m.cap : 4;
+  var at = abrirAtencion(mid, V.user.id, cap);
+  var local = at.id;
+  V.mesaId = at.id;
+  at._listo = API.abrirAtencion(mid, V.user.id, cap, null, V.sede).then(function(res){
+    if(res && res.id){
+      at.id = Number(res.id);
+      if(Number(V.mesaId)===Number(local)) V.mesaId = at.id;
+    }
+    return res;
+  });
+  return at;
 }
 function agregarComanda(at, lineas, usuarioId, cuando){
   var c = {n: at.comandas.length+1, usuarioId: Number(usuarioId), creadaEn: cuando||Date.now(), items:[]};
@@ -467,11 +506,40 @@ var D = (typeof Dominio !== "undefined") ? Dominio : null;
 function sol(n){ return D ? D.sol(n) : "S/ " + (Math.round(n*100)/100).toFixed(2); }
 function hora(ts){ var d=new Date(ts); return pad(d.getHours())+":"+pad(d.getMinutes()); }
 function mins(ts){ return Math.max(0, Math.round((Date.now()-ts)/60000)); }
-/* Una mesa ocupada se libera sola a las 4 horas (lo aplica el servidor). */
-var MAX_OCUPACION_MIN = 240;
-function restanteMesa(ts){
-  var r = Math.max(0, MAX_OCUPACION_MIN - mins(ts));
-  return "Se libera en "+(r>=60 ? Math.floor(r/60)+"h "+(r%60)+"m" : r+"m");
+/* Única regla de tiempo: una mesa ocupada SIN pedidos se libera sola a los 20 minutos
+   (lo aplica el servidor). Una mesa con pedidos solo se libera al cobrar. */
+var MESA_SIN_PEDIDO_MIN = 20;
+function tienePedidos(at){ return itemsDe(at).some(function(i){ return i.estado!=="ANULADO"; }); }
+function ultimaActividad(at){
+  var t = at.abiertaEn || 0;
+  (at.comandas||[]).forEach(function(c){
+    t = Math.max(t, c.creadaEn || 0);
+    (c.items||[]).forEach(function(i){ t = Math.max(t, i.anuladoEn || 0); });
+  });
+  return t;
+}
+function restanteSinPedido(at){ return Math.max(0, MESA_SIN_PEDIDO_MIN - mins(ultimaActividad(at))); }
+
+/* Notificaciones para administración */
+function notifsDe(sede){ return (S.notificaciones||[]).filter(function(n){ return Number(n.sede)===Number(sede); }); }
+function notifPendientes(sede){ return notifsDe(sede).filter(function(n){ return n.estado==="PENDIENTE"; }); }
+function cancelacionPendiente(itemId){
+  return (S.notificaciones||[]).some(function(n){
+    return n.tipo==="CANCELACION" && n.estado==="PENDIENTE" && (n.itemIds||[]).indexOf(Number(itemId))>=0;
+  });
+}
+function esAdministracion(){ return V.user && (V.user.rol==="ADMIN" || V.user.rol==="CAJA"); }
+function pendientesIds(){
+  if(!S || !V.user) return null;
+  return notifPendientes(V.sede).map(function(n){ return n.id; });
+}
+function avisarNotificacionesNuevas(antes){
+  if(!antes || !esAdministracion()) return;
+  notifPendientes(V.sede).forEach(function(n){
+    if(antes.indexOf(n.id)<0){
+      toast(n.tipo==="CANCELACION" ? "🔔 Solicitud de cancelación" : "🔔 Pedido cancelado", n.detalle, n.tipo==="CANCELACION");
+    }
+  });
 }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, function(c){
   return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
@@ -539,7 +607,7 @@ var ESTADOS = {PENDIENTE:["b-pend","Pendiente"], EN_PREPARACION:["b-prep","En pr
 function badge(e){ var x=ESTADOS[e]; return '<span class="badge '+x[0]+'">'+x[1]+'</span>'; }
 
 /* ══════════════════ VISTA ══════════════════ */
-var V = {user:null, sede:1, vista:"salon", tab:"dash", mesaId:null, cat:0, borrador:[], kdsModo:"pedido",
+var V = {user:null, sede:1, vista:"salon", tab:"dash", mesaId:null, mesaRef:null, colaAbierta:true, cat:0, borrador:[], kdsModo:"pedido",
   tkAbierto:false, filtros:{desde:"", hasta:"", q:"", metodo:""}, qProd:"", verArchivados:false};
 
 function barraPrueba(){
@@ -614,9 +682,35 @@ function cabecera(extra){
         return '<button type="button" data-sede="'+s.id+'" aria-pressed="'+(Number(V.sede)===Number(s.id))+'">'+esc(s.nombre)+'</button>';
       }).join("")+'</div>'
       : '<span class="chip"><i></i>'+esc(sedeDe(V.sede).nombre)+'</span>')+
-    '<span class="sp"></span>'+ (extra||'') + ' ' + dbBadge +
+    '<span class="sp"></span>'+ (extra||'') + ' ' + campana() + dbBadge +
     '<button class="btn o sm" id="btnSalir" type="button">Salir</button>'+
   '</div>';
+}
+
+function campana(){
+  if(!esAdministracion()) return '';
+  var n = notifPendientes(V.sede).length;
+  return '<button class="btn '+(n?'':'o ')+'sm" type="button" data-tab="notif" data-ir-admin="1" title="Notificaciones">🔔 '+n+'</button> ';
+}
+
+/* Cola de cocina en orden de llegada, para que el mozo vea en qué puesto va su pedido */
+function vColaCocina(){
+  var cola = colaCocina(V.sede);
+  var h = '<details class="card mt" id="dCola"'+(V.colaAbierta?' open':'')+'>'+
+    '<summary class="lbl" style="cursor:pointer">Cola de cocina · '+cola.length+' pedido(s) en orden de llegada</summary>';
+  if(!cola.length){
+    h += '<p class="muted" style="margin-top:8px">Cocina al día: no hay pedidos en espera.</p>';
+  }
+  cola.forEach(function(g, idx){
+    var mio = Number(g.at.mozoId)===Number(V.user.id) || Number(g.com.usuarioId)===Number(V.user.id);
+    var enPrep = g.items.some(function(i){ return i.estado==="EN_PREPARACION"; });
+    h += '<div class="tk-row"'+(mio?' style="background:var(--verde-2); border-radius:6px"':'')+'>'+
+      '<span class="q">#'+(idx+1)+'</span>'+
+      '<span class="n">'+esc(destino(g.at))+' · Ronda '+g.com.n+(mio?' <b style="color:var(--verde)">· Tuyo</b>':'')+
+      '<em>'+g.items.map(function(i){ return i.cant+'× '+esc(i.nombre); }).join(', ')+'</em></span>'+
+      '<span>'+badge(enPrep?"EN_PREPARACION":"PENDIENTE")+' '+mins(g.com.creadaEn)+' min</span></div>';
+  });
+  return h + '</details>';
 }
 
 /* ══════════════════ MOZO · SALÓN ══════════════════ */
@@ -638,6 +732,8 @@ function vSalon(){
     h += '</div></div>';
   }
 
+  h += vColaCocina();
+
   h += '<div class="split mt" style="justify-content:flex-end">'+
        '<button class="btn d" id="btnLlevar" type="button">+ Pedido para llevar</button></div>';
 
@@ -651,7 +747,11 @@ function vSalon(){
         var sp = sinPrecio(at).length, lis = itemsDe(at).filter(function(i){return i.estado==="LISTO";}).length;
         cls = sp ? "alerta" : "ocupada";
         est = sp ? "⚠ Sin precio" : "Ocupada";
-        meta = mins(at.abiertaEn)+" min · "+sol(totalAtencion(at))+"<br>⏱ "+restanteMesa(at.abiertaEn);
+        meta = mins(at.abiertaEn)+" min · "+sol(totalAtencion(at));
+        if(!tienePedidos(at)){
+          est = "Sin pedido";
+          meta = "⏱ Se libera en "+restanteSinPedido(at)+" min si no piden";
+        }
         if(lis) meta += "<br>🔔 "+lis+" listo(s)";
         var mz = usuario(at.mozoId); if(mz) meta += "<br>"+esc(mz.nombre);
       }
@@ -677,24 +777,30 @@ function vSalon(){
 
 /* ══════════════════ MOZO · TOMAR PEDIDO ══════════════════ */
 function vMesa(){
-  var at = S.atenciones.filter(function(a){
-    return Number(a.id)===Number(V.mesaId) || (a.mesaId && Number(a.mesaId)===Number(V.mesaId));
-  })[0];
-  if(!at && V.mesaId){
-    var m = S.mesas.filter(function(x){ return Number(x.id) === Number(V.mesaId); })[0];
-    if(m){
-      at = { id: V.mesaId, mesaId: m.id, sede: V.sede, abiertaEn: Date.now(), comandas: [] };
-    }
+  var at = atencionActual(), mesaLibre = false;
+  if(!at && V.mesaRef){
+    // Solo se está mirando una mesa libre: NO se ocupa hasta enviar el primer pedido
+    var m = S.mesas.filter(function(x){ return Number(x.id) === Number(V.mesaRef); })[0];
+    if(m){ at = { id: null, mesaId: m.id, sede: m.sede, abiertaEn: null, comandas: [] }; mesaLibre = true; }
   }
   if(!at) { V.vista="salon"; return vSalon(); }
-  if(at.id) V.mesaId = at.id;
+  V.mesaId = at.id;
+  var cola = colaCocina(at.sede || V.sede);
   var yaServido = itemsDe(at);
   var h = cabecera();
   h += '<div class="pg">';
   h += '<div class="split" style="justify-content:space-between; align-items:flex-start">';
-  h += '<div><h2 class="tit">'+esc(destino(at))+'</h2>'+
-       '<p class="sub">Abierta '+hora(at.abiertaEn)+' · '+mins(at.abiertaEn)+' min · ronda '+((at.comandas ? at.comandas.length : 0)+1)+'</p></div>';
-  h += '<button class="btn o sm" id="btnVolver" type="button">← Volver al salón</button></div>';
+  if(mesaLibre){
+    h += '<div><h2 class="tit">'+esc(destino(at))+'</h2>'+
+         '<p class="sub">Mesa libre · se ocupará cuando envíes el primer pedido.</p></div>';
+  } else {
+    h += '<div><h2 class="tit">'+esc(destino(at))+'</h2>'+
+         '<p class="sub">Abierta '+hora(at.abiertaEn)+' · '+mins(at.abiertaEn)+' min · ronda '+((at.comandas ? at.comandas.length : 0)+1)+
+         (at.mesaId && !tienePedidos(at) ? ' · <b style="color:var(--ambar)">sin pedidos: se libera en '+restanteSinPedido(at)+' min</b>' : '')+'</p></div>';
+  }
+  h += '<div class="split">'+
+       (mesaLibre ? '<button class="btn o sm" id="btnOcupar" type="button" title="Para clientes que se sientan y aún no piden">Ocupar mesa sin pedido</button>' : '')+
+       '<button class="btn o sm" id="btnVolver" type="button">← Volver al salón</button></div></div>';
 
   h += '<div class="pedido">';
   /* catálogo */
@@ -761,14 +867,25 @@ function vMesa(){
   if(yaServido.length){
     h += '<div class="mesa-actual"><h3>Ya en la mesa</h3><div class="ma-lista">';
     at.comandas.forEach(function(c){
-      h += '<div class="lbl" style="margin:10px 0 4px">Ronda '+c.n+' · '+hora(c.creadaEn)+'</div>';
+      var puesto = -1;
+      cola.forEach(function(g, idx){ if(g.com===c) puesto = idx; });
+      var cancelables = c.items.filter(function(i){
+        return i.estado!=="ENTREGADO" && i.estado!=="ANULADO" && !cancelacionPendiente(i.id);
+      });
+      h += '<div class="lbl" style="margin:10px 0 4px">Ronda '+c.n+' · '+hora(c.creadaEn)+
+        (puesto>=0 ? ' · <span style="color:var(--verde)">en cola de cocina: puesto '+(puesto+1)+' de '+cola.length+'</span>' : '')+
+        (cancelables.length>1 ? ' · <button class="x" type="button" style="width:auto; padding:0 6px" data-cancelar="'+
+          cancelables.map(function(i){return i.id;}).join(",")+'" title="Cancelar toda la ronda">Cancelar ronda</button>' : '')+
+        '</div>';
       c.items.forEach(function(i){
+        var pidio = cancelacionPendiente(i.id);
         h += '<div class="tk-row"><span class="q">'+i.cant+'×</span>'+
           '<span class="n">'+esc(i.nombre)+(i.obs?'<em>« '+esc(i.obs)+' »</em>':'')+
-          '<em>'+badge(i.estado)+'</em></span>'+
+          '<em>'+badge(i.estado)+(pidio?' <span style="color:var(--ambar)">⏳ Cancelación pedida</span>':'')+
+          (i.estado==="ANULADO" && i.motivo ? ' <span class="muted">('+esc(i.motivo)+')</span>' : '')+'</em></span>'+
           '<span>'+(i.precioDef?sol((i.precio||0)*i.cant):'<span style="color:var(--ambar)">—</span>')+'</span>'+
           (i.estado==="LISTO"?'<button class="x" type="button" data-entregar="'+i.id+'" title="Entregar">✓</button>':'')+
-          (i.estado==="PENDIENTE"?'<button class="x" type="button" data-anular="'+i.id+'" title="Anular">✕</button>':'')+
+          (i.estado!=="ENTREGADO" && i.estado!=="ANULADO" && !pidio ?'<button class="x" type="button" data-cancelar="'+i.id+'" title="Cancelar (no hay / cliente cambió)">✕</button>':'')+
           '</div>';
       });
     });
@@ -858,13 +975,15 @@ function vCocina(){
 /* ══════════════════ ADMIN / CAJA ══════════════════ */
 function vAdmin(){
   var esAdmin = true;
-  var tabs = [["dash","Hoy"],["mesas","Mesas"],["cobrar","Por cobrar"],["prod","Productos"],["comp","Comprobantes"]];
+  var nPend = notifPendientes(V.sede).length;
+  var tabs = [["dash","Hoy"],["notif","Notificaciones"+(nPend?" ("+nPend+")":"")],["mesas","Mesas"],["cobrar","Por cobrar"],["prod","Productos"],["comp","Comprobantes"]];
   if(esAdmin) tabs.push(["users","Personal"], ["rep","Reportes"], ["aud","Auditoría"]);
   var h = cabecera();
   h += '<div class="tabs">'+tabs.map(function(t){
       return '<button type="button" data-tab="'+t[0]+'" aria-pressed="'+(V.tab===t[0])+'">'+t[1]+'</button>';
     }).join("")+'</div><div class="pg">';
   if(V.tab==="dash") h += tabDash();
+  else if(V.tab==="notif") h += tabNotif();
   else if(V.tab==="mesas") h += tabMesas();
   else if(V.tab==="cobrar") h += tabCobrar();
   else if(V.tab==="prod") h += tabProd();
@@ -873,6 +992,46 @@ function vAdmin(){
   else if(V.tab==="rep") h += tabRep();
   else h += tabAud();
   return h + '</div>';
+}
+
+function tabNotif(){
+  var lista = notifsDe(V.sede);
+  var pend = lista.filter(function(n){ return n.estado==="PENDIENTE"; });
+  var hist = lista.filter(function(n){ return n.estado!=="PENDIENTE"; });
+  var esAdm = V.user.rol==="ADMIN";
+  var h = '<h2 class="tit">Notificaciones</h2>'+
+    '<p class="sub">Pedidos cancelados por los mozos y solicitudes para cancelar lo que ya está en cocina.</p>';
+  if(!pend.length){
+    h += '<div class="card mt" style="padding:24px; text-align:center; color:var(--tinta-3)">No hay notificaciones pendientes.</div>';
+  }
+  pend.forEach(function(n){
+    var solicitud = n.tipo==="CANCELACION", color = solicitud ? "var(--rojo)" : "var(--ambar)";
+    h += '<div class="card mt" style="border-left:4px solid '+color+'">'+
+      '<div class="lbl" style="color:'+color+'">'+(solicitud?'Solicitud de cancelación':'Pedido cancelado')+
+        ' · '+hora(n.creadaEn)+' · '+esc(n.solicitadoPor||"—")+'</div>'+
+      '<p style="margin:8px 0 4px">'+esc(n.detalle)+'</p>'+
+      '<p class="muted">Motivo: '+esc(n.motivo||"—")+'</p><div class="split mt">';
+    if(!esAdm){
+      h += '<span class="muted">Solo un administrador puede responder.</span>';
+    } else if(solicitud){
+      h += '<button class="btn g sm" type="button" data-notif="'+n.id+'" data-accion="APROBAR">Aprobar cancelación</button>'+
+           '<button class="btn o sm" type="button" data-notif="'+n.id+'" data-accion="RECHAZAR">Rechazar</button>';
+    } else {
+      h += '<button class="btn o sm" type="button" data-notif="'+n.id+'" data-accion="LEER">Marcar como vista</button>';
+    }
+    h += '</div></div>';
+  });
+  if(hist.length){
+    var etiqueta = {APROBADA:"Aprobada", RECHAZADA:"Rechazada", LEIDA:"Vista"};
+    h += '<div class="card mt"><div class="lbl">Historial</div>';
+    hist.forEach(function(n){
+      h += '<div class="tk-row"><span class="q">'+hora(n.creadaEn)+'</span>'+
+        '<span class="n">'+esc(n.detalle)+'<em>Motivo: '+esc(n.motivo||"—")+' · '+esc(n.solicitadoPor||"—")+'</em></span>'+
+        '<span>'+(etiqueta[n.estado]||n.estado)+(n.resueltoPor?' · '+esc(n.resueltoPor):'')+'</span></div>';
+    });
+    h += '</div>';
+  }
+  return h;
 }
 
 function compsDe(sede){ return S.comprobantes.filter(function(c){return Number(c.sede)===Number(sede);}); }
@@ -1199,6 +1358,72 @@ function modalNota(idx){
   });
 }
 
+function buscarItem(id){
+  var r = null;
+  S.atenciones.forEach(function(a){ itemsDe(a).forEach(function(i){ if(Number(i.id)===Number(id)) r = {it:i, at:a}; }); });
+  return r;
+}
+/* Cancelar un pedido ya tomado: porque no hay, porque el cliente lo cambió u otro motivo. */
+function modalCancelar(ids){
+  var sel = ids.map(buscarItem).filter(function(x){
+    return x && x.it.estado!=="ENTREGADO" && x.it.estado!=="ANULADO";
+  });
+  if(!sel.length) return;
+  var enCocina = sel.filter(function(x){ return x.it.estado!=="PENDIENTE"; });
+  var esAdm = V.user.rol==="ADMIN";
+  abrirModal("¿Deseas cancelar un pedido ya tomado?",
+    '<div class="aviso">Esta solicitud será informada a administración por medio de una notificación.</div>'+
+    '<div style="margin:10px 0">'+sel.map(function(x){
+      return '<div class="tk-row"><span class="q">'+x.it.cant+'×</span><span class="n">'+esc(x.it.nombre)+
+        '<em>'+esc(destino(x.at))+'</em></span><span>'+badge(x.it.estado)+'</span></div>';
+    }).join("")+'</div>'+
+    (enCocina.length && !esAdm ? '<div class="aviso" style="border-color:var(--rojo)">'+enCocina.length+
+      ' ítem(s) ya están en cocina: quedarán a la espera de que administración apruebe la cancelación.</div>' : '')+
+    '<div class="f-row"><label>¿Por qué se cancela?</label>'+
+      '<div class="split" id="cnMots">'+
+        ['No hay (se acabó)','El cliente cambió su pedido','Otro motivo'].map(function(m, k){
+          return '<button type="button" class="btn sm'+(k?' o':'')+'" data-mot="'+(k===2?'otro':esc(m))+'" aria-pressed="'+(k===0)+'">'+esc(m)+'</button>';
+        }).join('')+
+      '</div>'+
+      '<input id="cnOtro" placeholder="Escribe el motivo" autocomplete="off" style="margin-top:8px; display:none"></div>',
+    '<button class="btn o" type="button" id="cnNo">No, volver</button>'+
+    '<button class="btn" type="button" id="cnOk" style="background:var(--rojo)">Sí, cancelar pedido</button>');
+  var motSel = "No hay (se acabó)";
+  el("cnMots").addEventListener("click", function(e){
+    var b = e.target.closest("[data-mot]"); if(!b) return;
+    motSel = b.dataset.mot;
+    [].forEach.call(el("cnMots").children, function(x){
+      var on = x===b; x.setAttribute("aria-pressed", on); x.classList.toggle("o", !on);
+    });
+    el("cnOtro").style.display = motSel==="otro" ? "" : "none";
+    if(motSel==="otro") el("cnOtro").focus();
+  });
+  el("cnNo").addEventListener("click", cerrarModal);
+  el("cnOk").addEventListener("click", async function(){
+    var motivo = motSel;
+    if(motivo==="otro"){
+      motivo = el("cnOtro").value.trim();
+      if(!motivo){ el("cnOtro").focus(); return; }
+    }
+    var btn = el("cnOk"); btn.disabled = true;
+    var res = await API.cancelarItems(sel.map(function(x){ return Number(x.it.id); }), motivo);
+    cerrarModal();
+    if(!res || !res.ok){ toast("No se pudo cancelar", "Revisa la conexión e inténtalo otra vez.", true); return; }
+    if(res.anulados && res.anulados.length) toast("Pedido cancelado", res.anulados.length+" ítem(s) anulados · administración fue notificada", true);
+    if(res.solicitados && res.solicitados.length) toast("Solicitud enviada", res.solicitados.length+" ítem(s) en cocina esperan aprobación de administración");
+    if(motivo==="El cliente cambió su pedido") toast("Elige el reemplazo", "Agrégalo desde la carta y envíalo a cocina.");
+    await API.sincronizar(true);
+  });
+}
+
+async function resolverNotif(id, accion){
+  if(accion==="APROBAR" && !confirm("¿Aprobar la cancelación? Los ítems se anularán y no se cobrarán.")) return;
+  var r = await API.resolverNotificacion(id, accion);
+  if(!r || !r.ok){ toast("No se pudo guardar", "Inténtalo otra vez.", true); return; }
+  toast(accion==="APROBAR" ? "Cancelación aprobada" : accion==="RECHAZAR" ? "Cancelación rechazada" : "Notificación vista", "");
+  await API.sincronizar(true);
+}
+
 function modalLlevar(){
   abrirModal("Pedido para llevar",
     '<div class="f-row"><label>Nombre de quien recoge</label>'+
@@ -1212,8 +1437,12 @@ function modalLlevar(){
     if(!n){ el("llNom").focus(); return; }
     var at = abrirAtencion(null, V.user.id, null, Date.now(), n);
     at.sede = V.sede;
-    API.abrirAtencion(null, V.user.id, null, n, V.sede);
-    cerrarModal(); V.mesaId = at.id; V.borrador=[]; V.vista="mesa"; render();
+    var local = at.id;
+    at._listo = API.abrirAtencion(null, V.user.id, null, n, V.sede).then(function(res){
+      if(res && res.id){ at.id = Number(res.id); if(Number(V.mesaId)===Number(local)) V.mesaId = at.id; }
+      return res;
+    });
+    cerrarModal(); V.mesaId = at.id; V.mesaRef = null; V.borrador=[]; V.vista="mesa"; render();
   });
 }
 
@@ -1705,7 +1934,9 @@ function enlazar(){
     var b = e.target.closest("button"); if(!b) return; V.kdsModo = b.dataset.modo; render();
   });
   var bl = el("btnLlevar"); if(bl) bl.addEventListener("click", modalLlevar);
-  var bv = el("btnVolver"); if(bv) bv.addEventListener("click", function(){ V.vista="salon"; V.borrador=[]; render(); });
+  var bv = el("btnVolver"); if(bv) bv.addEventListener("click", function(){ V.vista="salon"; V.borrador=[]; V.mesaId=null; V.mesaRef=null; render(); });
+  var bo = el("btnOcupar"); if(bo) bo.addEventListener("click", ocuparMesa);
+  var dc = el("dCola"); if(dc) dc.addEventListener("toggle", function(){ V.colaAbierta = dc.open; });
   var bf = el("btnFuera"); if(bf) bf.addEventListener("click", modalFueraCarta);
   var th = el("tkHead");
   if(th) th.addEventListener("click", function(){ V.tkAbierto = !V.tkAbierto; el("tk").classList.toggle("plegado", !V.tkAbierto); });
@@ -1731,10 +1962,10 @@ function enlazar(){
 
 function onClick(e){
   var t = e.target.closest("[data-mesa],[data-at],[data-cat],[data-mas],[data-menos],[data-quitar],[data-nota],"+
-    "[data-tab],[data-iniciar],[data-listo],[data-iniciar-grupo],[data-listo-grupo],[data-entregar],[data-anular],"+
+    "[data-tab],[data-iniciar],[data-listo],[data-iniciar-grupo],[data-listo-grupo],[data-entregar],"+
     "[data-precios],[data-cobrar],[data-ver-comp],[data-precio-prod],[data-agotar],"+
     "[data-edit-prod],[data-borrar-prod],[data-restaurar],"+
-    "[data-edit-user],[data-pass-user],[data-toggle-user],[data-del-user]");
+    "[data-edit-user],[data-pass-user],[data-toggle-user],[data-del-user],[data-cancelar],[data-notif]");
   if(!t) {
     if(e.target.id==="btnNuevoUsuario") return modalUsuario(null);
     if(e.target.id==="btnEnviar") return enviar();
@@ -1750,29 +1981,20 @@ function onClick(e){
   if(d.delUser!==undefined){ return borrarUsuario(+d.delUser); }
 
   if(d.mesa!==undefined){
+    // Entrar a ver una mesa NO la ocupa: se ocupa al enviar el primer pedido
     var mid = +d.mesa, at = atencionDeMesa(mid);
-    if(!at){
-      var m = S.mesas.filter(function(x){return Number(x.id)===mid;})[0];
-      at = abrirAtencion(mid, V.user.id, m ? m.cap : 4);
-      toast("Mesa abierta", destino(at));
-      API.abrirAtencion(mid, V.user.id, m ? m.cap : 4, null, V.sede).then(function(res){
-        if(res && res.id){
-          at.id = Number(res.id);
-          if(Number(V.mesaId) === mid || Number(V.mesaId) === Number(at.id)){
-            V.mesaId = Number(res.id);
-          }
-        }
-      });
-    }
-    V.mesaId = at.id; V.borrador = []; V.tkAbierto=false; V.vista="mesa"; return render();
+    V.mesaRef = mid; V.mesaId = at ? at.id : null;
+    V.borrador = []; V.tkAbierto=false; V.vista="mesa"; return render();
   }
-  if(d.at!==undefined){ V.mesaId = +d.at; V.borrador=[]; V.vista="mesa"; return render(); }
+  if(d.at!==undefined){ V.mesaId = +d.at; V.mesaRef = null; V.borrador=[]; V.vista="mesa"; return render(); }
+  if(d.cancelar!==undefined){ return modalCancelar(String(d.cancelar).split(",").map(Number)); }
+  if(d.notif!==undefined){ return resolverNotif(+d.notif, d.accion); }
   if(d.cat!==undefined){ V.cat = +d.cat; return render(); }
   if(d.mas!==undefined){ var vacio=!V.borrador.length; sumar(+d.mas, 1); if(vacio) V.tkAbierto=true; return render(); }
   if(d.menos!==undefined){ sumar(+d.menos, -1); return render(); }
   if(d.quitar!==undefined){ V.borrador.splice(+d.quitar,1); return render(); }
   if(d.nota!==undefined){ return modalNota(+d.nota); }
-  if(d.tab!==undefined){ V.tab = d.tab; return render(); }
+  if(d.tab!==undefined){ V.tab = d.tab; if(d.irAdmin) V.vista = "admin"; return render(); }
 
   if(d.iniciar!==undefined){ moverItems(d.iniciar.split(",").map(Number), "EN_PREPARACION"); return render(); }
   if(d.listo!==undefined){ moverItems(d.listo.split(",").map(Number), "LISTO"); return render(); }
@@ -1780,7 +2002,6 @@ function onClick(e){
   if(d.listoGrupo!==undefined){ moverGrupo(d.listoGrupo, "EN_PREPARACION", "LISTO"); return render(); }
 
   if(d.entregar!==undefined){ moverItems([+d.entregar], "ENTREGADO"); return render(); }
-  if(d.anular!==undefined){ return anular(+d.anular); }
 
   if(d.precios!==undefined){ return modalPrecios(+d.precios); }
   if(d.cobrar!==undefined){ return modalCobrar(+d.cobrar); }
@@ -1813,15 +2034,25 @@ function sumar(pid, delta){
   if(b.cant<=0) V.borrador.splice(V.borrador.indexOf(b),1);
 }
 
+function ocuparMesa(){
+  if(!V.mesaRef || atencionActual()) return;
+  var at = crearAtencionMesa(V.mesaRef);
+  toast("Mesa ocupada", destino(at)+" · si no piden en "+MESA_SIN_PEDIDO_MIN+" min se libera sola");
+  render();
+}
 function enviar(){
-  var at = S.atenciones.filter(function(a){
-    return Number(a.id)===Number(V.mesaId) || (a.mesaId && Number(a.mesaId)===Number(V.mesaId));
-  })[0];
-  if(!at || !V.borrador.length) return;
-  var c = agregarComanda(at, V.borrador.map(function(b){
-    return {pid:b.pid, libre:b.libre, cant:b.cant, obs:b.obs};
-  }), V.user.id);
-  API.agregarComanda(at.id, V.borrador, V.user.id);
+  if(!V.borrador.length) return;
+  var at = atencionActual();
+  if(!at){
+    if(!V.mesaRef) return;
+    at = crearAtencionMesa(V.mesaRef);   // la mesa se ocupa recién con el primer pedido
+  }
+  var lineas = V.borrador.map(function(b){ return {pid:b.pid, libre:b.libre, cant:b.cant, obs:b.obs}; });
+  var c = agregarComanda(at, lineas, V.user.id);
+  (at._listo || Promise.resolve({id: at.id})).then(function(res){
+    if(res && res.id) return API.agregarComanda(Number(res.id), lineas, V.user.id);
+    toast("No se pudo enviar", "No se pudo abrir la mesa en el servidor. Inténtalo otra vez.", true);
+  });
   var fc = c.items.filter(function(i){return !i.precioDef;});
   V.borrador = [];
   toast("Enviado a cocina", destino(at)+" · ronda "+c.n+" · "+c.items.length+" ítem(s)");
@@ -1829,9 +2060,7 @@ function enviar(){
   render();
 }
 function repetir(){
-  var at = S.atenciones.filter(function(a){
-    return Number(a.id)===Number(V.mesaId) || (a.mesaId && Number(a.mesaId)===Number(V.mesaId));
-  })[0];
+  var at = atencionActual();
   if(!at || !at.comandas || !at.comandas.length) return;
   var ult = at.comandas[at.comandas.length-1];
   if(!ult) return;
@@ -1842,13 +2071,11 @@ function repetir(){
   render();
 }
 function pedirCuenta(){
-  var at = S.atenciones.filter(function(a){
-    return Number(a.id)===Number(V.mesaId) || (a.mesaId && Number(a.mesaId)===Number(V.mesaId));
-  })[0];
+  var at = atencionActual();
   if(!at) return;
   at.estado = "POR_COBRAR";
   toast("Cuenta pedida","Administración ya la ve en «Por cobrar».");
-  V.vista="salon"; render();
+  V.vista="salon"; V.mesaId=null; V.mesaRef=null; render();
 }
 function moverItems(ids, nuevo){
   var avisos = [];
@@ -1877,22 +2104,6 @@ function moverGrupo(nombre, desde, hasta){
   });
   moverItems(ids, hasta);
 }
-function anular(id){
-  var it=null, atn=null;
-  S.atenciones.forEach(function(a){ itemsDe(a).forEach(function(i){ if(i.id===id){ it=i; atn=a; } }); });
-  if(!it) return;
-  if(!D.puedeAnular(V.user.rol, it.estado)){
-    toast("No permitido","Ya está en cocina. Solo administración puede anularlo.",true); return;
-  }
-  var motivo = prompt("Motivo de la anulación:");
-  if(!motivo) return;
-  it.estado="ANULADO"; it.motivo=motivo;
-  API.anularItem(it.id, motivo, V.user ? V.user.nombre : "Sistema");
-  auditar("Ítem anulado", it.cant+"× "+it.nombre+" ("+destino(atn)+") · "+motivo);
-  toast("Anulado", it.nombre+" · "+motivo, true);
-  render();
-}
-
 /* ══════════════════ ARRANQUE ══════════════════ */
 var dDemo = el("demo");
 if(dDemo){
@@ -1920,7 +2131,7 @@ if(API.token){
   API.sincronizar(true).then(function(){ API.iniciarSSE(); });
 }
 setInterval(function(){
-  if(V.user && (V.vista==="cocina"||V.vista==="salon"||V.vista==="admin")){
+  if(V.user && (V.vista==="cocina"||V.vista==="salon"||V.vista==="admin"||V.vista==="mesa")){
     API.sincronizar(false);
   }
 }, 15000);
