@@ -87,16 +87,29 @@ var API = {
       }
       var res = await fetch(url, opt);
       this.red = false;
+      this.ultimoStatus = res.status;
+      this.ultimoError = null;
       if (res.status === 401 && this.token && url !== "/api/auth/login") {
         cerrarSesion("Tu sesión expiró. Vuelve a iniciar sesión.");
         return null;
       }
-      if (!res.ok) return null;
+      if (!res.ok) {
+        try { this.ultimoError = (await res.json()).error || null; } catch (e2) {}
+        return null;
+      }
       return await res.json();
     } catch (e) {
       this.red = true;
+      this.ultimoStatus = 0;
+      this.ultimoError = null;
       return null;
     }
+  },
+  /* ¿Vale la pena reintentar? Sí si no hubo red, si la sesión venció (se reintenta al volver a
+     entrar) o si el servidor falló momentáneamente (por ejemplo, mientras Railway redespliega). */
+  reintentable() {
+    var st = this.ultimoStatus;
+    return this.red || st === 401 || st === 408 || st === 429 || st >= 500;
   },
   marcarOffline(v) {
     if (this.offline === v) return;
@@ -111,29 +124,36 @@ var API = {
     this.marcarOffline(true);
     if (V.user) render();
   },
-  /* Ejecuta un envío pendiente. Devuelve false si sigue sin conexión. */
+  /* Ejecuta un envío pendiente: "ok" (llegó), "reintentar" (sin red o servidor caído:
+     queda guardado) o "fallido" (el servidor lo rechazó: se avisa, no se borra en silencio). */
   async ejecutar(op) {
-    var r = null;
+    op.intentos = (op.intentos || 0) + 1;
     if (op.tipo === "pedidoMesa") {
+      // abrir la mesa devuelve la cuenta que ya tenga abierta, así que repetirlo no duplica nada
       var a = await this.req("/api/atenciones", "POST", { mesaId: op.mesaId, mozoId: op.mozoId, comensales: op.comensales, sede: op.sede });
-      if (!a && this.red) return false;
-      var atId = a && a.id;
-      if (!atId) {
-        // La mesa ya tenía cuenta abierta: se agrega el pedido a esa cuenta
-        var e = await this.req("/api/estado");
-        if (!e && this.red) return false;
-        var ex = e && e.s ? e.s.atenciones.filter(function(x){ return Number(x.mesaId) === Number(op.mesaId); })[0] : null;
-        atId = ex && ex.id;
-      }
-      if (!atId) return true;
-      op.tipo = "comanda"; op.atencionId = atId;   // si ahora falla, queda pendiente solo la comanda
+      if (!a || !a.id) return this.resultadoFallo();
+      op.tipo = "comanda"; op.atencionId = Number(a.id);
     }
     if (op.tipo === "comanda") {
-      r = await this.req("/api/atenciones/" + op.atencionId + "/comandas", "POST", { lineas: op.lineas });
-    } else if (op.tipo === "mover") {
-      r = await this.req("/api/items/estado", "POST", { ids: op.ids, nuevoEstado: op.nuevo });
+      var r = await this.req("/api/atenciones/" + op.atencionId + "/comandas", "POST", { lineas: op.lineas, envioId: op.envioId });
+      if (r) return "ok";
+      if (this.ultimoStatus === 409 && op.mesaId && !op.reabierta) {
+        // La cuenta se cerró mientras el pedido esperaba (p. ej. la mesa se liberó): se reabre la mesa
+        op.tipo = "pedidoMesa"; op.reabierta = true; delete op.atencionId;
+        return await this.ejecutar(op);
+      }
+      return this.resultadoFallo();
     }
-    return !(!r && this.red);
+    if (op.tipo === "mover") {
+      var m = await this.req("/api/items/estado", "POST", { ids: op.ids, nuevoEstado: op.nuevo });
+      if (m) return "ok";
+      return this.reintentable() ? "reintentar" : "ok";   // si ya cambió de estado, no hay nada que reenviar
+    }
+    return "ok";
+  },
+  resultadoFallo() {
+    if (this.reintentable()) return "reintentar";
+    return "fallido";
   },
   async vaciarCola() {
     if (this._vaciando) return false;
@@ -141,10 +161,18 @@ var API = {
     try {
       var c = leerCola(), enviados = 0;
       while (c.length) {
-        var ok = await this.ejecutar(c[0]);
-        if (!ok) { guardarCola(c); this.marcarOffline(true); return false; }
-        c.shift(); guardarCola(c); enviados++;
+        var res = await this.ejecutar(c[0]);
+        if (res === "reintentar") {
+          // Un servidor que falla una y otra vez (no la red) se da por perdido tras ~5 minutos
+          if (!this.red && this.ultimoStatus >= 500 && c[0].intentos >= 30) res = "fallido";
+          else { guardarCola(c); this.marcarOffline(this.red); if (V.user) render(); return false; }
+        }
+        var op = c.shift(); guardarCola(c);
+        if (res === "fallido") {
+          toast("⚠ Pedido NO enviado", (op.desc || "Un pedido") + " · " + (this.ultimoError || "el servidor lo rechazó") + ". Avísale a cocina o vuelve a tomarlo.", true);
+        } else enviados++;
       }
+      this.marcarOffline(false);
       if (enviados) toast("Conexión recuperada", enviados + " envío(s) guardados en la tablet ya llegaron al sistema");
       return true;
     } finally {
@@ -169,7 +197,8 @@ var API = {
     if (!this.token) return;
     if (!forzar && this.estaBloqueado()) return;
     // Primero se envía lo que quedó guardado sin conexión; si no, el servidor lo pisaría
-    if (leerCola().length && !(await this.vaciarCola())) return;
+    // (si el servidor responde pero un envío sigue fallando, la pantalla igual se actualiza)
+    if (leerCola().length && !(await this.vaciarCola()) && this.red) return;
     var data = await this.req("/api/estado");
     if (!data && this.red) { this.marcarOffline(true); return; }
     if (!forzar && this.estaBloqueado()) return;
@@ -219,20 +248,29 @@ var API = {
       mesaId: mesaId, mozoId: mozoId, comensales: comensales, nombreRef: nombreRef, sede: sede
     });
   },
-  async agregarComanda(atencionId, lineas, usuarioId) {
+  async agregarComanda(atencionId, lineas, usuarioId, extra) {
+    extra = extra || {};
     this.bloquearSync(900);
     this._ultimoHash = this.calcularHash(S);
     var r = await this.req("/api/atenciones/" + atencionId + "/comandas", "POST", {
-      lineas: lineas, usuarioId: usuarioId
+      lineas: lineas, usuarioId: usuarioId, envioId: extra.envioId
     });
-    if (!r && this.red) { this.encolar({ tipo: "comanda", atencionId: atencionId, lineas: lineas }); return { ok: true, enCola: true }; }
-    return r;
+    if (r) return r;
+    var reabrir = this.ultimoStatus === 409 && extra.mesaId;
+    if (this.reintentable() || reabrir) {
+      this.encolar(reabrir
+        ? { tipo: "pedidoMesa", mesaId: extra.mesaId, mozoId: usuarioId, comensales: extra.comensales, sede: extra.sede, lineas: lineas, envioId: extra.envioId, desc: extra.desc, reabierta: true }
+        : { tipo: "comanda", atencionId: atencionId, lineas: lineas, envioId: extra.envioId, mesaId: extra.mesaId, comensales: extra.comensales, sede: extra.sede, desc: extra.desc });
+      if (reabrir) this.vaciarCola();
+      return { ok: true, enCola: !reabrir || this.red };
+    }
+    return null;
   },
   async moverItems(ids, nuevoEstado) {
     this.bloquearSync(900);
     this._ultimoHash = this.calcularHash(S);
     var r = await this.req("/api/items/estado", "POST", { ids: ids, nuevoEstado: nuevoEstado });
-    if (!r && this.red) { this.encolar({ tipo: "mover", ids: ids, nuevo: nuevoEstado }); return { ok: true, enCola: true }; }
+    if (!r && this.reintentable()) { this.encolar({ tipo: "mover", ids: ids, nuevo: nuevoEstado }); return { ok: true, enCola: true }; }
     return r;
   },
   async estadoProducto(id, estado) {
@@ -486,6 +524,8 @@ function crearAtencionMesa(mid){
     if(res && res.id){
       at.id = Number(res.id);
       if(Number(V.mesaId)===Number(local)) V.mesaId = at.id;
+    } else {
+      at._guardable = API.reintentable();   // sin red o servidor caído: el pedido se guarda en la tablet
     }
     return res;
   });
@@ -1874,7 +1914,7 @@ function modalCobrar(atId){
       }
     });
   });
-  el("cbOk").addEventListener("click", function(){
+  el("cbOk").addEventListener("click", async function(){
     var tipo = document.querySelector("[name=tc]:checked").value;
     var conD = document.querySelector("[name=dc]:checked").value==="si";
     var cli = null;
@@ -1897,21 +1937,34 @@ function modalCobrar(atId){
       var quita = Math.min(pagos[j].monto, resto); pagos[j].monto = r2(pagos[j].monto-quita); resto = r2(resto-quita);
     }
     pagos = pagos.filter(function(p){ return p.monto > 0; });
-    var cp = emitirComprobante(at, tipo, cli, pagos);
-    API.emitirComprobante(at.id, tipo, cli, pagos, V.user ? V.user.id : 1).then(function(r){
-      if(!r){ toast("No se registró el cobro", "El servidor no lo aceptó o no hay conexión. Revisa en «Por cobrar».", true); API.sincronizar(true); }
-    });
-    if(k.vuelto > 0.005) toast("Vuelto", "Entregar "+sol(k.vuelto)+" en efectivo");
-    auditar("Comprobante emitido", cp.serie+"-"+String(cp.numero).padStart(6,"0")+" · "+sol(cp.total));
+    // Se espera la respuesta del servidor: él asigna el número (boletas y facturas llevan
+    // contadores distintos) y rechaza una cuenta ya cobrada. Si no cobra, nada cambia en pantalla.
+    var btn = el("cbOk"); btn.disabled = true; btn.textContent = "Cobrando…";
+    var r = await API.emitirComprobante(at.id, tipo, cli, pagos, V.user ? V.user.id : 1);
+    if(!r || !r.ok || !r.comprobante){
+      if(API.ultimoStatus === 409){
+        cerrarModal();
+        toast("Ya estaba cobrada", "Esta cuenta ya fue cobrada desde otro equipo. No se emitió otra boleta.", true);
+        await API.sincronizar(true);
+        return;
+      }
+      btn.disabled = false; btn.textContent = "Emitir y cobrar";
+      toast("No se cobró", API.red ? "No hay conexión. La cuenta sigue pendiente; inténtalo de nuevo."
+        : (API.ultimoError || "El servidor no registró el cobro. La cuenta sigue pendiente."), true);
+      return;
+    }
+    var cpSrv = r.comprobante, numero = cpSrv.serie+"-"+String(cpSrv.numero).padStart(6,"0");
     cerrarModal();
-    toast("Cobrado", destino(at)+" · "+sol(total)+" · la mesa quedó libre");
-    modalComprobante(cp.id);
-    render();
+    if(k.vuelto > 0.005) toast("Vuelto", "Entregar "+sol(k.vuelto)+" en efectivo");
+    toast("Cobrado", destino(at)+" · "+numero+" · "+sol(total)+" · la mesa quedó libre");
+    await API.sincronizar(true);
+    if(S.comprobantes.some(function(x){ return Number(x.id)===Number(cpSrv.id); })) modalComprobante(Number(cpSrv.id));
+    else render();
   });
 }
 
 function modalComprobante(cpId){
-  var c = S.comprobantes.filter(function(x){return x.id===cpId;})[0];
+  var c = S.comprobantes.filter(function(x){return Number(x.id)===Number(cpId);})[0];
   var at = S.atenciones.filter(function(a){return a.id===c.atencionId;})[0];
   var t = '<div class="tick"><div class="c"><b>Anticuchería Cecis</b>'+
     esc(sedeDe(c.sede).dir)+'<br>Desde 1949</div><hr>'+
@@ -2453,13 +2506,19 @@ function enviar(){
   }
   var lineas = V.borrador.map(function(b){ return {pid:b.pid, libre:b.libre, cant:b.cant, obs:b.obs}; });
   var c = agregarComanda(at, lineas, V.user.id);
+  // Llave única del pedido: si se reenvía (corte de Wi-Fi), el servidor no lo duplica
+  var envioId = V.user.id + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+  var extra = { envioId: envioId, mesaId: at.mesaId, comensales: at.comensales, sede: V.sede,
+    desc: destino(at) + " · " + c.items.map(function(i){ return i.cant + "× " + i.nombre; }).join(", ") };
+  var avisoCola = function(){ toast("Sin conexión", "El pedido quedó guardado en la tablet y se enviará solo al volver la señal.", true); };
   (at._listo || Promise.resolve({id: at.id})).then(function(res){
-    if(res && res.id) return API.agregarComanda(Number(res.id), lineas, V.user.id).then(function(r){
-      if(r && r.enCola) toast("Sin conexión", "El pedido quedó guardado en la tablet y se enviará solo al volver la señal.", true);
+    if(res && res.id) return API.agregarComanda(Number(res.id), lineas, V.user.id, extra).then(function(r){
+      if(r && r.enCola) avisoCola();
+      else if(!r){ toast("⚠ Pedido NO enviado", extra.desc + " · " + (API.ultimoError || "el servidor lo rechazó"), true); API.sincronizar(true); }
     });
-    if(API.red && at.mesaId){
-      API.encolar({tipo:"pedidoMesa", mesaId:at.mesaId, mozoId:V.user.id, comensales:at.comensales, sede:V.sede, lineas:lineas});
-      toast("Sin conexión", "El pedido quedó guardado en la tablet y se enviará solo al volver la señal.", true);
+    if(at._guardable && at.mesaId){
+      API.encolar({tipo:"pedidoMesa", mesaId:at.mesaId, mozoId:V.user.id, comensales:at.comensales, sede:V.sede, lineas:lineas, envioId:envioId, desc:extra.desc});
+      avisoCola();
       return;
     }
     toast("No se pudo enviar", "No se pudo abrir la mesa en el servidor. Inténtalo otra vez.", true);

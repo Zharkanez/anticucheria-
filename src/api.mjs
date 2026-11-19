@@ -18,6 +18,7 @@ import {
   buscarAuditoria,
   cancelarItems,
   resolverNotificacion,
+  CUENTA_CERRADA,
   resetDatabase,
   SEDES_BASE,
   PRODUCTOS_BASE
@@ -208,11 +209,16 @@ export async function handleApiRequest(req, res) {
       const parts = ruta.split("/");
       const atencionId = parseInt(parts[3], 10);
       const body = await leerJson(req);
-      const resultado = await agregarComanda({ atencionId, lineas: body.lineas, usuarioId: sesion.id });
-      broadcastEvent("comanda_agregada", { atencionId, resultado });
+      const resultado = await agregarComanda({ atencionId, lineas: body.lineas, usuarioId: sesion.id, envioId: body.envioId });
+      if (!resultado) {
+        sendJson(res, 404, { error: "Cuenta no encontrada" });
+        return true;
+      }
+      if (!resultado.repetido) broadcastEvent("comanda_agregada", { atencionId, resultado });
       sendJson(res, 201, { ok: true, resultado });
     } catch (err) {
-      sendError(res, err);
+      if (err.message === CUENTA_CERRADA) sendJson(res, 409, { error: err.message });
+      else sendError(res, err);
     }
     return true;
   }
@@ -304,6 +310,7 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, comprobante: cp });
     } catch (err) {
       if (/^Pago inválido/.test(err.message)) sendJson(res, 400, { error: err.message });
+      else if (err.message === CUENTA_CERRADA) sendJson(res, 409, { error: err.message });
       else sendError(res, err);
     }
     return true;
