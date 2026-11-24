@@ -19,6 +19,14 @@ import {
   cancelarItems,
   resolverNotificacion,
   CUENTA_CERRADA,
+  CAJA_CERRADA,
+  CAJA_YA_CERRADA,
+  CAJA_YA_ABIERTA,
+  cerrarCaja,
+  abrirCaja,
+  guardarInsumo,
+  moverInsumo,
+  guardarReceta,
   resetDatabase,
   SEDES_BASE,
   PRODUCTOS_BASE
@@ -37,6 +45,9 @@ const PERMISO = {
   cobrar:        ["ADMIN", "CAJA"],
   productos:     ["ADMIN"],
   agotar:        ["ADMIN", "COCINA", "MOZO"],
+  caja:          ["ADMIN", "CAJA"],
+  insumos:       ["ADMIN"],
+  ingresoInsumo: ["ADMIN", "COCINA"],
   usuarios:      ["ADMIN"],
   verAuditoria:  ["ADMIN", "CAJA"],
   reset:         ["ADMIN"],
@@ -310,7 +321,60 @@ export async function handleApiRequest(req, res) {
       sendJson(res, 201, { ok: true, comprobante: cp });
     } catch (err) {
       if (/^Pago inválido/.test(err.message)) sendJson(res, 400, { error: err.message });
-      else if (err.message === CUENTA_CERRADA) sendJson(res, 409, { error: err.message });
+      else if (err.message === CUENTA_CERRADA || err.message === CAJA_CERRADA) sendJson(res, 409, { error: err.message });
+      else sendError(res, err);
+    }
+    return true;
+  }
+
+  // 11b. Caja: arqueo ciego al cerrar (HU-09) y apertura de jornada
+  if ((ruta === "/api/caja/cerrar" || ruta === "/api/caja/abrir") && metodo === "POST") {
+    if (!permite("caja")) return true;
+    try {
+      const body = await leerJson(req);
+      if (ruta === "/api/caja/cerrar") {
+        const cierre = await cerrarCaja({ sede: body.sede, contado: body.contado, observacion: body.observacion, usuario: sesion.nombre });
+        broadcastEvent("caja_actualizada", { sede: cierre.sede, abierta: false });
+        sendJson(res, 200, { ok: true, cierre });
+      } else {
+        const jornada = await abrirCaja({ sede: body.sede, inicial: body.inicial, usuario: sesion.nombre });
+        broadcastEvent("caja_actualizada", { sede: jornada.sede, abierta: true });
+        sendJson(res, 201, { ok: true, jornada });
+      }
+    } catch (err) {
+      if (err.message === CAJA_YA_CERRADA || err.message === CAJA_YA_ABIERTA) sendJson(res, 409, { error: err.message });
+      else if (/^Dato inválido/.test(err.message)) sendJson(res, 400, { error: err.message });
+      else sendError(res, err);
+    }
+    return true;
+  }
+
+  // 11c. Inventario de insumos y recetas (CC-006)
+  const mMov = ruta.match(/^\/api\/insumos\/(\d+)\/movimiento$/);
+  const mRec = ruta.match(/^\/api\/recetas\/(\d+)$/);
+  if (metodo === "POST" && (ruta === "/api/insumos" || mMov || mRec)) {
+    if (!permite(mMov ? "ingresoInsumo" : "insumos")) return true;
+    try {
+      const body = await leerJson(req);
+      if (mMov) {
+        if (sesion.rol === "COCINA" && body.tipo !== "ENTRADA") {
+          sendJson(res, 403, { error: "Cocina solo puede registrar ingresos de mercadería" });
+          return true;
+        }
+        const r = await moverInsumo({ insumoId: Number(mMov[1]), sede: body.sede, tipo: body.tipo, cantidad: body.cantidad, detalle: body.detalle, usuario: sesion.nombre });
+        broadcastEvent("insumos_actualizados", r);
+        sendJson(res, 200, { ok: true, ...r });
+      } else if (mRec) {
+        const lineas = await guardarReceta({ productoId: Number(mRec[1]), lineas: body.lineas, usuario: sesion.nombre });
+        broadcastEvent("insumos_actualizados", { productoId: Number(mRec[1]) });
+        sendJson(res, 200, { ok: true, lineas });
+      } else {
+        const id = await guardarInsumo({ ...body, usuario: sesion.nombre });
+        broadcastEvent("insumos_actualizados", { id });
+        sendJson(res, body.id ? 200 : 201, { ok: true, id });
+      }
+    } catch (err) {
+      if (/^Dato inválido/.test(err.message)) sendJson(res, 400, { error: err.message });
       else sendError(res, err);
     }
     return true;

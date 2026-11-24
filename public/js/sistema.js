@@ -239,7 +239,11 @@ var API = {
     var audLen = (s.auditoria || []).length;
     var audLast = audLen ? (s.auditoria[audLen - 1].id + ":" + s.auditoria[audLen - 1].cuando) : "0";
     var notStr = (s.notificaciones || []).map(function(n){ return n.id + ":" + n.estado; }).join(",");
-    return atStr + "||" + prodStr + "||" + userStr + "||" + cpCount + "||" + audLen + ":" + audLast + "||" + notStr;
+    var cajaStr = Object.keys(s.jornada || {}).map(function(k){ var j = s.jornada[k]; return k + ":" + j.id + ":" + j.abierta; }).join(",") +
+      "#" + (s.cierres || []).length;
+    var insStr = (s.insumos || []).map(function(i){ return i.id + ":" + i.minimo + ":" + JSON.stringify(i.stock); }).join("|") +
+      "#" + JSON.stringify(s.recetas || {}).length + "#" + ((s.movInsumos || [])[0] || {}).id;
+    return atStr + "||" + prodStr + "||" + userStr + "||" + cpCount + "||" + audLen + ":" + audLast + "||" + notStr + "||" + cajaStr + "||" + insStr;
   },
   async abrirAtencion(mesaId, mozoId, comensales, nombreRef, sede) {
     this.bloquearSync(900);
@@ -302,6 +306,26 @@ var API = {
       atencionId: atencionId, tipo: tipo, cliente: cliente, pagos: pagos, usuarioId: usuarioId
     });
   },
+  async cerrarCaja(sede, contado, observacion) {
+    this.bloquearSync(900);
+    return await this.req("/api/caja/cerrar", "POST", { sede: sede, contado: contado, observacion: observacion });
+  },
+  async abrirCaja(sede, inicial) {
+    this.bloquearSync(900);
+    return await this.req("/api/caja/abrir", "POST", { sede: sede, inicial: inicial });
+  },
+  async guardarInsumo(data) {
+    this.bloquearSync(800);
+    return await this.req("/api/insumos", "POST", data);
+  },
+  async moverInsumo(id, sede, tipo, cantidad, detalle) {
+    this.bloquearSync(800);
+    return await this.req("/api/insumos/" + id + "/movimiento", "POST", { sede: sede, tipo: tipo, cantidad: cantidad, detalle: detalle });
+  },
+  async guardarReceta(productoId, lineas) {
+    this.bloquearSync(800);
+    return await this.req("/api/recetas/" + productoId, "POST", { lineas: lineas });
+  },
   async buscarAuditoria(desde, hasta, q) {
     return await this.req("/api/auditoria?desde=" + desde + "&hasta=" + hasta + (q ? "&q=" + encodeURIComponent(q) : ""));
   },
@@ -349,7 +373,7 @@ var API = {
       es.onmessage = function() {
         if (!self.estaBloqueado()) self.sincronizar(false);
       };
-      var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "usuario_actualizado", "usuario_eliminado", "base_reiniciada", "precios_asignados", "auditoria_registrada", "notificacion", "item_anulado"];
+      var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "usuario_actualizado", "usuario_eliminado", "base_reiniciada", "precios_asignados", "auditoria_registrada", "notificacion", "item_anulado", "caja_actualizada", "insumos_actualizados"];
       evts.forEach(function(ev) {
         es.addEventListener(ev, function() {
           if (!self.estaBloqueado()) {
@@ -775,7 +799,7 @@ var ESTADOS = {PENDIENTE:["b-pend","Pendiente"], EN_PREPARACION:["b-prep","En pr
 function badge(e){ var x=ESTADOS[e]; return '<span class="badge '+x[0]+'">'+x[1]+'</span>'; }
 
 /* ══════════════════ VISTA ══════════════════ */
-var V = {user:null, sede:1, vista:"salon", aud:{desde:"", hasta:"", q:"", clave:"", res:null, cargando:false, error:false}, kdsAgot:false, tab:"dash", mesaId:null, mesaRef:null, colaFiltro:"todos", cat:0, borrador:[], kdsModo:"pedido",
+var V = {user:null, sede:1, vista:"salon", aud:{desde:"", hasta:"", q:"", clave:"", res:null, cargando:false, error:false}, kdsAgot:false, kdsIns:false, tab:"dash", mesaId:null, mesaRef:null, colaFiltro:"todos", cat:0, borrador:[], kdsModo:"pedido",
   tkAbierto:false, filtros:{desde:"", hasta:"", q:"", metodo:""}, qProd:"", verArchivados:false};
 
 function barraPrueba(){
@@ -1147,6 +1171,8 @@ function vCocina(){
     '</div><span class="sp"></span>'+ avisoConexion() +
     '<button class="btn o sm" id="btnKdsAgot" type="button" style="border-color:#4A3A2B; color:#C9B9A6">'+
       (V.kdsAgot ? 'Cerrar agotados' : 'Agotados ('+S.productos.filter(function(p){return p.estado==="AGOTADO";}).length+')')+'</button>'+
+    '<button class="btn o sm" id="btnKdsIns" type="button" style="border-color:'+(insumosBajos(V.sede).length?'#FF7A5C':'#4A3A2B')+'; color:#C9B9A6">'+
+      (V.kdsIns ? 'Cerrar insumos' : 'Insumos'+(insumosBajos(V.sede).length ? ' ('+insumosBajos(V.sede).length+' bajos)' : ''))+'</button>'+
     '<span style="font-family:Barlow Condensed,sans-serif; letter-spacing:.14em; text-transform:uppercase; font-size:13px; color:#9C8A76">'+
       cuenta("PENDIENTE")+' pendientes · '+cuenta("EN_PREPARACION")+' en preparación · '+cuenta("LISTO")+' listos</span>'+
     '<button class="btn o sm" id="btnSalir" type="button" style="border-color:#4A3A2B; color:#C9B9A6">Salir</button>'+
@@ -1158,6 +1184,21 @@ function vCocina(){
     cartaK.forEach(function(p){
       var ag = p.estado==="AGOTADO";
       h += '<button type="button" class="kag'+(ag?' on':'')+'" data-agotar="'+p.id+'">'+esc(p.nombre)+'<small>'+(ag?'Agotado · tocar para reactivar':'Disponible')+'</small></button>';
+    });
+    h += '</div></div>';
+  }
+  if(V.kdsIns){
+    var insK = (S.insumos || []).slice().sort(function(a,b){
+      var ra = stockDe(a,V.sede) <= a.minimo ? 0 : 1, rb = stockDe(b,V.sede) <= b.minimo ? 0 : 1;
+      return ra - rb || a.nombre.localeCompare(b.nombre);
+    });
+    h += '<div class="kagot"><div class="kagot-t">Toca un insumo para registrar la <b>mercadería que llegó</b>. '+
+      'El stock baja solo cuando marcas un plato como listo.</div><div class="kagot-g">';
+    if(!insK.length) h += '<div class="kagot-t">No hay insumos registrados.</div>';
+    insK.forEach(function(i){
+      var bajo = stockDe(i,V.sede) <= Number(i.minimo);
+      h += '<button type="button" class="kag'+(bajo?' on':'')+'" data-ins-mov="'+i.id+'" data-tipo="ENTRADA">'+esc(i.nombre)+
+        '<small>'+cant(stockDe(i,V.sede))+' '+esc(i.unidad)+(bajo?' · bajo el mínimo':' · OK')+' · + ingreso</small></button>';
     });
     h += '</div></div>';
   }
@@ -1232,7 +1273,9 @@ function vCocina(){
 function vAdmin(){
   var esAdmin = true;
   var nPend = notifPendientes(V.sede).length;
-  var tabs = [["dash","Hoy"],["notif","Notificaciones"+(nPend?" ("+nPend+")":"")],["mesas","Mesas"],["cobrar","Por cobrar"],["prod","Productos"],["comp","Comprobantes"]];
+  var nBajo = insumosBajos(V.sede).length;
+  var tabs = [["dash","Hoy"],["notif","Notificaciones"+(nPend?" ("+nPend+")":"")],["mesas","Mesas"],["cobrar","Por cobrar"],
+    ["caja","Caja"+(cajaAbierta(V.sede)?"":" (cerrada)")],["prod","Productos"]].concat(V.user && V.user.rol==="ADMIN" ? [["ins","Insumos"+(nBajo?" ("+nBajo+")":"")]] : []).concat([["comp","Comprobantes"]]);
   if(esAdmin) tabs.push(["users","Personal"], ["rep","Reportes"], ["aud","Auditoría"]);
   var h = cabecera();
   h += '<div class="tabs">'+tabs.map(function(t){
@@ -1242,6 +1285,8 @@ function vAdmin(){
   else if(V.tab==="notif") h += tabNotif();
   else if(V.tab==="mesas") h += tabMesas();
   else if(V.tab==="cobrar") h += tabCobrar();
+  else if(V.tab==="caja") h += tabCaja();
+  else if(V.tab==="ins") h += tabIns();
   else if(V.tab==="prod") h += tabProd();
   else if(V.tab==="comp") h += tabComp();
   else if(V.tab==="users") h += tabUsers();
@@ -1290,6 +1335,16 @@ function tabNotif(){
   return h;
 }
 
+/* Clientes que ya recibieron boleta o factura, el más reciente primero y sin repetir documento. */
+function clientesConocidos(){
+  var vistos = {}, out = [];
+  S.comprobantes.slice().sort(function(a,b){ return (new Date(b.emitidoEn).getTime()||0) - (new Date(a.emitidoEn).getTime()||0); }).forEach(function(c){
+    var k = c.cliente; if(!k || !k.num || !k.nombre) return;
+    var clave = k.tipo+":"+k.num; if(vistos[clave]) return;
+    vistos[clave] = true; out.push({nombre:k.nombre, tipo:k.tipo||"DNI", num:String(k.num)});
+  });
+  return out.slice(0, 200);
+}
 function compsDe(sede){ return S.comprobantes.filter(function(c){return Number(c.sede)===Number(sede);}); }
 
 function tabDash(){
@@ -1311,9 +1366,16 @@ function tabDash(){
   var rank = Object.keys(prods).map(function(k){return [k,prods[k]];}).sort(function(a,b){return b[1]-a[1];}).slice(0,6);
   var max = rank.length?rank[0][1]:1;
 
-  var j = S.jornada[Number(V.sede)] || S.jornada[1] || {desde:Date.now(), inicial:0};
+  var j = jornadaDe(V.sede);
   var h = '<h2 class="tit">Jornada de hoy</h2><p class="sub">'+esc(sedeDe(V.sede).nombre)+
-    ' · abierta desde '+hora(j.desde)+' · caja inicial '+sol(j.inicial)+'</p>';
+    (j.abierta ? ' · caja abierta desde '+hora(j.desde)+' · monto inicial '+sol(j.inicial)
+               : ' · <b style="color:var(--rojo)">caja cerrada</b>')+'</p>';
+  if(!j.abierta) h += '<div class="aviso rojo"><b>La caja está cerrada.</b> No se puede cobrar hasta abrir una nueva jornada. '+
+    '<button class="btn sm" type="button" data-tab="caja">Ir a Caja</button></div>';
+  var bajos = insumosBajos(V.sede);
+  if(bajos.length) h += '<div class="aviso"><b>📦 '+bajos.length+' insumo(s) por debajo del mínimo:</b> '+
+    bajos.slice(0,5).map(function(i){ return esc(i.nombre); }).join(", ")+(bajos.length>5?"…":"")+
+    ' <button class="btn o sm" type="button" data-tab="ins">Ver insumos</button></div>';
   h += '<div class="g g-kpi">'+
     kpi(sol(vendido),"Vendido",true)+ kpi(cps.length,"Comprobantes")+
     kpi(cps.length?sol(vendido/cps.length):sol(0),"Ticket promedio")+
@@ -1369,6 +1431,8 @@ function tabMesas(){
 function tabCobrar(){
   var abiertas = abiertasDe(V.sede);
   var h = '<h2 class="tit">Cuentas por cobrar</h2><p class="sub">'+abiertas.length+' cuenta(s) abierta(s) en '+esc(sedeDe(V.sede).nombre)+'.</p>';
+  if(!cajaAbierta(V.sede)) h += '<div class="aviso rojo"><b>Caja cerrada.</b> Para cobrar, primero abre la caja de esta sede. '+
+    '<button class="btn sm" type="button" data-caja="abrir">Abrir caja</button></div>';
   if(!abiertas.length) return h + '<div class="card"><div class="vacio">No hay cuentas abiertas.</div></div>';
   h += '<div class="tw"><table><thead><tr><th>Destino</th><th>Mozo</th><th>Abierta</th><th>Ítems</th>'+
        '<th class="num">Total</th><th>Estado</th><th></th></tr></thead><tbody>';
@@ -1434,6 +1498,8 @@ function tabProd(){
             : '<span class="badge b-entr">Archivado</span>')+'</td>'+
       '<td style="text-align:right; white-space:nowrap">'+
         '<button class="btn o sm" type="button" data-edit-prod="'+p.id+'">Editar</button> '+
+        '<button class="btn o sm" type="button" data-receta="'+p.id+'" title="Insumos que gasta cada unidad">Receta'+
+          (((S.recetas||{})[p.id]||[]).length ? '' : ' ⚠')+'</button> '+
         (p.estado==="INACTIVO"
           ? '<button class="btn o sm" type="button" data-restaurar="'+p.id+'">Restaurar</button>'
           : '<button class="btn o sm" type="button" data-agotar="'+p.id+'">'+(p.estado==="ACTIVO"?"Agotar":"Reactivar")+'</button>')+
@@ -1445,6 +1511,273 @@ function tabProd(){
     'Si ya tiene ventas, se <b>archiva</b>: desaparece de la carta y de la tablet, pero las boletas viejas '+
     'siguen mostrándolo. Borrarlo de verdad rompería el historial de ventas.</div>';
   return h;
+}
+
+/* ══════════════════ CAJA: ARQUEO CIEGO (HU-09) ══════════════════ */
+function jornadaDe(sede){
+  var j = (S.jornada || {})[Number(sede)];
+  return j || {abierta:true, inicial:0, desde:Date.now()};
+}
+function cajaAbierta(sede){ return jornadaDe(sede).abierta !== false; }
+function cierresDe(sede){ return (S.cierres || []).filter(function(c){ return Number(c.sede)===Number(sede); }); }
+function cierrePorId(id){ return (S.cierres || []).filter(function(c){ return Number(c.id)===Number(id); })[0]; }
+function fechaCorta(ts){ var d=new Date(ts); return pad(d.getDate())+"/"+pad(d.getMonth()+1)+" "+hora(ts); }
+function badgeDiferencia(dif){
+  if(Math.abs(dif) < 0.005) return '<span class="badge b-listo">Cuadra</span>';
+  return dif < 0 ? '<span class="badge b-pend" style="color:var(--rojo)">Faltante '+sol(-dif)+'</span>'
+                 : '<span class="badge b-prep">Sobrante '+sol(dif)+'</span>';
+}
+
+function tabCaja(){
+  var j = jornadaDe(V.sede), cps = compsDe(V.sede).filter(function(c){ return Number(c.emitidoEn) >= Number(j.desde); });
+  var h = '<h2 class="tit">Caja</h2><p class="sub">'+esc(sedeDe(V.sede).nombre)+
+    ' · al cerrar se hace un <b>arqueo ciego</b>: quien cierra cuenta el efectivo sin ver cuánto espera el sistema.</p>';
+  if(j.abierta){
+    h += '<div class="card" style="border-left:4px solid var(--verde)"><div class="split" style="justify-content:space-between; align-items:center">'+
+      '<div><div class="lbl" style="color:var(--verde)">Caja abierta</div>'+
+      '<p style="margin:6px 0 0">Desde las <b>'+hora(j.desde)+'</b> · monto inicial <b>'+sol(j.inicial)+'</b> · '+
+      cps.length+' comprobante(s) emitidos en esta jornada</p></div>'+
+      '<button class="btn" type="button" data-caja="cerrar">Cerrar caja (arqueo ciego)</button></div></div>';
+  } else {
+    h += '<div class="card" style="border-left:4px solid var(--rojo)"><div class="split" style="justify-content:space-between; align-items:center">'+
+      '<div><div class="lbl" style="color:var(--rojo)">Caja cerrada</div>'+
+      '<p style="margin:6px 0 0">'+(j.hasta?'Se cerró a las <b>'+hora(j.hasta)+'</b>. ':'')+'No se puede cobrar hasta abrir una nueva jornada.</p></div>'+
+      '<button class="btn g" type="button" data-caja="abrir">Abrir caja</button></div></div>';
+  }
+  var hist = cierresDe(V.sede);
+  h += '<h3 class="tit mt2" style="font-size:20px">Historial de cierres</h3>';
+  if(!hist.length) return h + '<div class="card"><div class="vacio">Todavía no hay cierres de caja en esta sede.</div></div>';
+  h += '<div class="tw"><table><thead><tr><th>Jornada</th><th>Cerró</th><th class="num">Ventas</th>'+
+    '<th class="num">Efectivo esperado</th><th class="num">Contado</th><th>Resultado</th><th></th></tr></thead><tbody>';
+  hist.forEach(function(c){
+    h += '<tr><td>'+fechaCorta(c.desde)+' → '+hora(c.hasta)+'</td><td>'+esc(c.cerradoPor||"—")+'</td>'+
+      '<td class="num">'+sol(c.ventas||0)+'</td><td class="num">'+sol(c.esperado)+'</td>'+
+      '<td class="num"><b>'+sol(c.contado)+'</b></td><td>'+badgeDiferencia(c.diferencia)+'</td>'+
+      '<td style="text-align:right"><button class="btn o sm" type="button" data-ver-cierre="'+c.id+'">Ver</button></td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+
+function modalCerrarCaja(){
+  var c = '<div class="aviso"><b>Arqueo ciego.</b> Cuenta todo el efectivo del cajón (incluido el monto inicial) '+
+    'y escribe el total. El sistema no te muestra lo esperado hasta que confirmes.</div>'+
+    '<div class="f-row"><label>Efectivo contado (S/)</label>'+
+    '<input id="cjCont" type="number" step="0.1" min="0" inputmode="decimal" placeholder="0.00" autocomplete="off"></div>'+
+    '<div class="f-row"><label>Observación (opcional)</label>'+
+    '<input id="cjObs" maxlength="300" placeholder="Ej. billete de 50 dudoso, faltan monedas…" autocomplete="off"></div>';
+  abrirModal("Cerrar caja · "+sedeDe(V.sede).nombre, c,
+    '<button class="btn o" type="button" id="cjNo">Cancelar</button>'+
+    '<button class="btn" type="button" id="cjOk">Cerrar caja</button>');
+  el("cjNo").addEventListener("click", cerrarModal);
+  el("cjCont").focus();
+  el("cjOk").addEventListener("click", async function(){
+    var v = el("cjCont").value.trim(), n = parseFloat(v);
+    if(v==="" || !isFinite(n) || n < 0){ toast("Falta el monto","Escribe el efectivo contado (puede ser 0).",true); return; }
+    if(!confirm("¿Confirmas que contaste "+sol(n)+"? Después de cerrar no se puede cambiar.")) return;
+    var b = el("cjOk"); b.disabled = true; b.textContent = "Cerrando…";
+    var r = await API.cerrarCaja(V.sede, Math.round(n*100)/100, el("cjObs").value.trim());
+    if(!r || !r.ok){
+      b.disabled = false; b.textContent = "Cerrar caja";
+      toast("No se cerró", API.red ? "Sin conexión. Inténtalo de nuevo." : (API.ultimoError || "El servidor no registró el cierre."), true);
+      if(API.ultimoStatus === 409){ cerrarModal(); await API.sincronizar(true); }
+      return;
+    }
+    cerrarModal();
+    await API.sincronizar(true);
+    modalResultadoCierre(r.cierre);
+  });
+}
+
+function modalResultadoCierre(c){
+  if(!c) return;
+  var metodos = Object.keys(c.porMetodo || {});
+  var color = Math.abs(c.diferencia) < 0.005 ? "var(--verde)" : (c.diferencia < 0 ? "var(--rojo)" : "var(--azul)");
+  var h = '<div class="card" style="text-align:center; border-top:4px solid '+color+'">'+
+    '<div class="lbl">Resultado del arqueo</div>'+
+    '<div style="font-family:Alfa Slab One,serif; font-size:28px; color:'+color+'; margin:6px 0">'+
+    (Math.abs(c.diferencia) < 0.005 ? 'Cuadra ✓' : (c.diferencia < 0 ? 'Faltante '+sol(-c.diferencia) : 'Sobrante '+sol(c.diferencia)))+'</div>'+
+    '<div class="muted">'+fechaCorta(c.desde)+' → '+hora(c.hasta)+' · cerró '+esc(c.cerradoPor||"—")+'</div></div>';
+  h += '<div class="tk-row"><span class="n">Monto inicial</span><span>'+sol(c.inicial)+'</span></div>'+
+    '<div class="tk-row"><span class="n">+ Cobros en efectivo</span><span>'+sol((c.porMetodo||{}).Efectivo||0)+'</span></div>'+
+    '<div class="tk-row"><span class="n"><b>Efectivo esperado</b></span><span><b>'+sol(c.esperado)+'</b></span></div>'+
+    '<div class="tk-row"><span class="n"><b>Efectivo contado</b></span><span><b>'+sol(c.contado)+'</b></span></div>';
+  h += '<div class="lbl mt">Ventas de la jornada por método · '+(c.comprobantes||0)+' comprobante(s)</div>';
+  if(!metodos.length) h += '<div class="vacio">Sin cobros en esta jornada.</div>';
+  metodos.forEach(function(m){ h += '<div class="tk-row"><span class="n">'+esc(m)+'</span><span>'+sol(c.porMetodo[m])+'</span></div>'; });
+  h += '<div class="tk-row"><span class="n"><b>Total vendido</b></span><span><b>'+sol(c.ventas||0)+'</b></span></div>';
+  if(c.observacion) h += '<p class="muted mt">Observación: '+esc(c.observacion)+'</p>';
+  abrirModal("Cierre de caja", h, '<button class="btn" type="button" id="rcOk">Listo</button>');
+  el("rcOk").addEventListener("click", cerrarModal);
+}
+
+function modalAbrirCaja(){
+  var ult = cierresDe(V.sede)[0];
+  var c = '<p class="muted">Registra el fondo con el que empieza la caja (para dar vuelto).</p>'+
+    '<div class="f-row"><label>Monto inicial (S/)</label>'+
+    '<input id="caMonto" type="number" step="0.5" min="0" inputmode="decimal" value="'+(ult?ult.inicial:200)+'"></div>';
+  abrirModal("Abrir caja · "+sedeDe(V.sede).nombre, c,
+    '<button class="btn o" type="button" id="caNo">Cancelar</button><button class="btn g" type="button" id="caOk">Abrir caja</button>');
+  el("caNo").addEventListener("click", cerrarModal);
+  el("caOk").addEventListener("click", async function(){
+    var n = parseFloat(el("caMonto").value);
+    if(!isFinite(n) || n < 0){ toast("Monto inválido","Escribe un monto mayor o igual a cero.",true); return; }
+    var b = el("caOk"); b.disabled = true;
+    var r = await API.abrirCaja(V.sede, Math.round(n*100)/100);
+    if(!r || !r.ok){
+      b.disabled = false;
+      toast("No se abrió", API.red ? "Sin conexión. Inténtalo de nuevo." : (API.ultimoError || "El servidor no abrió la caja."), true);
+      if(API.ultimoStatus === 409){ cerrarModal(); await API.sincronizar(true); }
+      return;
+    }
+    cerrarModal();
+    toast("Caja abierta", sedeDe(V.sede).nombre+" · monto inicial "+sol(n));
+    await API.sincronizar(true);
+  });
+}
+
+/* ══════════════════ INSUMOS Y RECETAS (CC-006) ══════════════════ */
+function insumo(id){ return (S.insumos || []).filter(function(i){ return Number(i.id)===Number(id); })[0]; }
+function stockDe(i, sede){ return Number((i.stock || {})[sede] || 0); }
+function insumosBajos(sede){ return (S.insumos || []).filter(function(i){ return stockDe(i, sede) <= Number(i.minimo); }); }
+function cant(n){ return String(Math.round(Number(n)*1000)/1000); }
+function badgeStock(i, sede){
+  var st = stockDe(i, sede);
+  if(st <= 0) return '<span class="badge b-pend" style="color:var(--rojo)">Sin stock</span>';
+  if(st <= Number(i.minimo)) return '<span class="badge b-pend">Bajo</span>';
+  return '<span class="badge b-listo">OK</span>';
+}
+
+function tabIns(){
+  var lista = (S.insumos || []).slice().sort(function(a,b){
+    var ra = stockDe(a,V.sede) <= a.minimo ? 0 : 1, rb = stockDe(b,V.sede) <= b.minimo ? 0 : 1;
+    return ra - rb || a.nombre.localeCompare(b.nombre);
+  });
+  var otra = SEDES.filter(function(s){ return Number(s.id)!==Number(V.sede); })[0];
+  var esAdm = V.user.rol==="ADMIN";
+  var h = '<div class="split" style="justify-content:space-between; align-items:flex-start">'+
+    '<div><h2 class="tit">Insumos</h2><p class="sub">Stock de '+esc(sedeDe(V.sede).nombre)+
+    '. Cada plato descuenta sus insumos al quedar listo en cocina, según su receta.</p></div>'+
+    (esAdm?'<button class="btn" type="button" id="btnNuevoIns">+ Nuevo insumo</button>':'')+'</div>';
+  if(!lista.length) return h + '<div class="card"><div class="vacio">No hay insumos registrados.</div></div>';
+  h += '<div class="tw"><table><thead><tr><th>Insumo</th><th class="num">Stock</th><th class="num">Mínimo</th><th>Estado</th>'+
+    (otra?'<th class="num">'+esc(otra.nombre)+'</th>':'')+'<th></th></tr></thead><tbody>';
+  lista.forEach(function(i){
+    h += '<tr><td><b>'+esc(i.nombre)+'</b></td>'+
+      '<td class="num"><b>'+cant(stockDe(i,V.sede))+'</b> '+esc(i.unidad)+'</td>'+
+      '<td class="num">'+cant(i.minimo)+' '+esc(i.unidad)+'</td><td>'+badgeStock(i,V.sede)+'</td>'+
+      (otra?'<td class="num muted">'+cant(stockDe(i,otra.id))+' '+esc(i.unidad)+'</td>':'')+
+      '<td><div style="display:flex; gap:6px; justify-content:flex-end; flex-wrap:nowrap">'+
+        '<button class="btn g sm" type="button" data-ins-mov="'+i.id+'" data-tipo="ENTRADA">+ Ingreso</button>'+
+        (esAdm?'<button class="btn o sm" type="button" data-ins-mov="'+i.id+'" data-tipo="AJUSTE">Ajustar</button>'+
+               '<button class="btn o sm" type="button" data-ins-edit="'+i.id+'">Editar</button>':'')+
+      '</div></td></tr>';
+  });
+  h += '</tbody></table></div>';
+  var movs = (S.movInsumos || []).filter(function(m){ return Number(m.sede)===Number(V.sede); }).slice(0, 25);
+  var tipoTxt = {ENTRADA:"Ingreso", SALIDA:"Consumo", AJUSTE:"Ajuste"};
+  h += '<div class="card mt2"><div class="lbl">Movimientos recientes</div>';
+  if(!movs.length) h += '<div class="vacio">Sin movimientos todavía.</div>';
+  movs.forEach(function(m){
+    var ins = insumo(m.insumoId) || {nombre:"Insumo "+m.insumoId, unidad:""};
+    h += '<div class="tk-row"><span class="q">'+hora(m.cuando)+'</span>'+
+      '<span class="n">'+esc(ins.nombre)+' <b style="color:'+(m.cantidad<0?'var(--rojo)':'var(--verde)')+'">'+
+      (m.cantidad>0?'+':'')+cant(m.cantidad)+' '+esc(ins.unidad)+'</b><em>'+(tipoTxt[m.tipo]||m.tipo)+' · '+esc(m.detalle||"")+' · '+esc(m.usuario||"")+'</em></span>'+
+      '<span>'+(m.stock===null||m.stock===undefined?'':'quedan '+cant(m.stock))+'</span></div>';
+  });
+  h += '</div>';
+  h += '<div class="aviso mt"><b>Cómo funciona:</b> cuando cocina marca un plato como <b>listo</b>, el sistema descuenta '+
+    'lo que indica su receta (botón <b>Receta</b> en Productos) del stock de esta sede. Un pedido anulado antes de cocinarse no descuenta. '+
+    '<b>Ingreso</b> suma una compra; <b>Ajustar</b> fija el stock al conteo físico.</div>';
+  return h;
+}
+
+function modalInsumo(id){
+  var i = id ? insumo(id) : {nombre:"", unidad:"kg", minimo:1};
+  var c = '<div class="f-row"><label>Nombre</label><input id="inNom" maxlength="60" value="'+esc(i.nombre)+'" autocomplete="off"></div>'+
+    '<div class="f-row"><label>Unidad</label><select id="inUni">'+["kg","g","L","unid"].map(function(u){
+      return '<option'+(u===i.unidad?' selected':'')+'>'+u+'</option>'; }).join("")+'</select></div>'+
+    '<div class="f-row"><label>Stock mínimo (avisa cuando baja de aquí)</label>'+
+    '<input id="inMin" type="number" step="0.1" min="0" value="'+i.minimo+'"></div>'+
+    (id?'':'<p class="muted">Empieza con stock 0 en cada sede. Luego registra un ingreso.</p>');
+  abrirModal(id?"Editar insumo":"Nuevo insumo", c,
+    '<button class="btn o" type="button" id="inNo">Cancelar</button><button class="btn" type="button" id="inOk">Guardar</button>');
+  el("inNo").addEventListener("click", cerrarModal);
+  el("inOk").addEventListener("click", async function(){
+    var nom = el("inNom").value.trim(), min = parseFloat(el("inMin").value);
+    if(nom.length < 2){ toast("Falta el nombre","Escribe el nombre del insumo.",true); return; }
+    if(!isFinite(min) || min < 0){ toast("Mínimo inválido","Debe ser un número mayor o igual a cero.",true); return; }
+    var r = await API.guardarInsumo({id:id||undefined, nombre:nom, unidad:el("inUni").value, minimo:min});
+    if(!r || !r.ok){ toast("No se guardó", API.ultimoError || "Inténtalo de nuevo.", true); return; }
+    cerrarModal(); toast("Guardado", nom); await API.sincronizar(true);
+  });
+}
+
+function modalMovInsumo(id, tipo){
+  var i = insumo(id); if(!i) return;
+  var ent = tipo==="ENTRADA";
+  var c = '<p class="muted">'+esc(sedeDe(V.sede).nombre)+' · stock actual <b>'+cant(stockDe(i,V.sede))+' '+esc(i.unidad)+'</b></p>'+
+    '<div class="f-row"><label>'+(ent?'Cantidad que ingresa':'Stock contado físicamente')+' ('+esc(i.unidad)+')</label>'+
+    '<input id="mvCant" type="number" step="0.1" min="0" inputmode="decimal" autocomplete="off"></div>'+
+    '<div class="f-row"><label>Detalle (opcional)</label><input id="mvDet" maxlength="200" placeholder="'+
+    (ent?'Ej. compra en el mercado, proveedor…':'Ej. conteo de cierre, merma…')+'" autocomplete="off"></div>';
+  abrirModal((ent?"Ingreso · ":"Ajuste · ")+i.nombre, c,
+    '<button class="btn o" type="button" id="mvNo">Cancelar</button><button class="btn '+(ent?'g':'')+'" type="button" id="mvOk">Registrar</button>');
+  el("mvNo").addEventListener("click", cerrarModal);
+  el("mvCant").focus();
+  el("mvOk").addEventListener("click", async function(){
+    var n = parseFloat(el("mvCant").value);
+    if(!isFinite(n) || n < 0 || (ent && n === 0)){ toast("Cantidad inválida", ent?"Debe ser mayor que cero.":"Debe ser mayor o igual a cero.", true); return; }
+    var r = await API.moverInsumo(id, V.sede, tipo, n, el("mvDet").value.trim());
+    if(!r || !r.ok){ toast("No se registró", API.ultimoError || "Inténtalo de nuevo.", true); return; }
+    cerrarModal(); toast(ent?"Ingreso registrado":"Stock ajustado", i.nombre+": "+cant(r.stock)+" "+i.unidad);
+    await API.sincronizar(true);
+  });
+}
+
+function modalReceta(pid){
+  var p = prod(pid); if(!p) return;
+  var lineas = ((S.recetas||{})[pid] || []).map(function(l){ return {insumoId:l.insumoId, cantidad:l.cantidad}; });
+  var insumos = (S.insumos || []).slice().sort(function(a,b){ return a.nombre.localeCompare(b.nombre); });
+  abrirModal("Receta · "+p.nombre,
+    '<p class="muted">Lo que gasta <b>una unidad</b> de este producto. Se descuenta del stock de la sede cuando cocina lo marca como listo.</p>'+
+    '<div id="rcRows"></div><button type="button" class="btn o sm" id="rcAdd" style="margin-top:6px">+ Agregar insumo</button>',
+    '<button class="btn o" type="button" id="rcNo">Cancelar</button><button class="btn" type="button" id="rcGuardar">Guardar receta</button>');
+  function pintar(){
+    el("rcRows").innerHTML = lineas.length ? lineas.map(function(l, k){
+      var ins = insumo(l.insumoId);
+      return '<div class="split" style="margin-bottom:6px; flex-wrap:nowrap">'+
+        '<select data-ri="'+k+'" style="flex:2">'+insumos.map(function(i){
+          return '<option value="'+i.id+'"'+(Number(i.id)===Number(l.insumoId)?' selected':'')+'>'+esc(i.nombre)+'</option>'; }).join("")+'</select>'+
+        '<input data-rq="'+k+'" type="number" step="0.01" min="0" value="'+l.cantidad+'" style="width:100px">'+
+        '<span class="muted" style="width:38px">'+esc(ins?ins.unidad:"")+'</span>'+
+        '<button type="button" class="btn o sm" data-rx="'+k+'" title="Quitar">✕</button></div>';
+    }).join("") : '<div class="vacio">Sin receta: este producto no descuenta insumos.</div>';
+  }
+  el("rcRows").addEventListener("change", function(e){
+    if(e.target.dataset.ri!==undefined){ lineas[+e.target.dataset.ri].insumoId = +e.target.value; pintar(); }
+  });
+  el("rcRows").addEventListener("input", function(e){
+    if(e.target.dataset.rq!==undefined) lineas[+e.target.dataset.rq].cantidad = parseFloat(e.target.value)||0;
+  });
+  el("rcRows").addEventListener("click", function(e){
+    var b = e.target.closest("[data-rx]"); if(b){ lineas.splice(+b.dataset.rx, 1); pintar(); }
+  });
+  el("rcAdd").addEventListener("click", function(){
+    var usados = lineas.map(function(l){ return Number(l.insumoId); });
+    var libre = insumos.filter(function(i){ return usados.indexOf(Number(i.id))<0; })[0];
+    if(!libre){ toast("No hay más insumos","Crea uno nuevo en la pestaña Insumos.",true); return; }
+    lineas.push({insumoId:libre.id, cantidad:0.1}); pintar();
+  });
+  el("rcNo").addEventListener("click", cerrarModal);
+  el("rcGuardar").addEventListener("click", async function(){
+    var ids = lineas.map(function(l){ return Number(l.insumoId); });
+    if(ids.some(function(x,k){ return ids.indexOf(x)!==k; })){ toast("Insumo repetido","Cada insumo va una sola vez.",true); return; }
+    if(lineas.some(function(l){ return !(l.cantidad > 0); })){ toast("Cantidad inválida","Cada cantidad debe ser mayor que cero.",true); return; }
+    var r = await API.guardarReceta(pid, lineas);
+    if(!r || !r.ok){ toast("No se guardó", API.ultimoError || "Inténtalo de nuevo.", true); return; }
+    cerrarModal(); toast("Receta guardada", p.nombre+" · "+lineas.length+" insumo(s)"); await API.sincronizar(true);
+  });
+  pintar();
 }
 
 function tabComp(){
@@ -1829,6 +2162,10 @@ function modalPrecios(atId){
 }
 
 function modalCobrar(atId){
+  if(!cajaAbierta(V.sede)){
+    toast("Caja cerrada", "Abre la caja de esta sede antes de cobrar.", true);
+    return modalAbrirCaja();
+  }
   var at = S.atenciones.filter(function(a){return a.id===atId;})[0];
   var se = sinEntregar(at);
   var total = totalAtencion(at);
@@ -1843,7 +2180,9 @@ function modalCobrar(atId){
     '<label><input type="radio" name="dc" value="no" checked> Sin datos</label>'+
     '<label><input type="radio" name="dc" value="si"> Con nombre y documento</label></div></div>';
   c += '<div id="boxCli" style="display:none">'+
-    '<div class="f-row"><label>Nombre o razón social</label><input id="cliNom" autocomplete="off"></div>'+
+    '<div class="f-row"><label>Nombre o razón social · escribe para buscar clientes anteriores</label>'+
+    '<input id="cliNom" list="dlCli" autocomplete="off"><datalist id="dlCli">'+clientesConocidos().map(function(k){
+      return '<option value="'+esc(k.nombre)+'">'+esc(k.tipo+' '+k.num)+'</option>'; }).join("")+'</datalist></div>'+
     '<div class="f-row"><label>Documento</label><div class="split">'+
     '<select id="cliTipo" style="width:110px"><option>DNI</option><option>RUC</option><option>CE</option></select>'+
     '<input id="cliNum" style="flex:1" autocomplete="off" placeholder="Número"></div></div></div>';
@@ -1914,6 +2253,16 @@ function modalCobrar(atId){
       }
     });
   });
+  // Buscador de clientes: al elegir un nombre o escribir un documento ya usado, se completa el resto
+  function completarCliente(k){ if(!k) return; el("cliNom").value = k.nombre; el("cliTipo").value = k.tipo; el("cliNum").value = k.num; }
+  el("cliNom").addEventListener("input", function(){
+    var v = el("cliNom").value.trim().toLowerCase();
+    completarCliente(clientesConocidos().filter(function(k){ return k.nombre.toLowerCase()===v; })[0]);
+  });
+  el("cliNum").addEventListener("input", function(){
+    var v = el("cliNum").value.trim();
+    if(v.length >= 8) completarCliente(clientesConocidos().filter(function(k){ return k.num===v; })[0]);
+  });
   el("cbOk").addEventListener("click", async function(){
     var tipo = document.querySelector("[name=tc]:checked").value;
     var conD = document.querySelector("[name=dc]:checked").value==="si";
@@ -1942,6 +2291,12 @@ function modalCobrar(atId){
     var btn = el("cbOk"); btn.disabled = true; btn.textContent = "Cobrando…";
     var r = await API.emitirComprobante(at.id, tipo, cli, pagos, V.user ? V.user.id : 1);
     if(!r || !r.ok || !r.comprobante){
+      if(API.ultimoStatus === 409 && /caja/i.test(API.ultimoError || "")){
+        cerrarModal();
+        toast("Caja cerrada", API.ultimoError, true);
+        await API.sincronizar(true);
+        return;
+      }
       if(API.ultimoStatus === 409){
         cerrarModal();
         toast("Ya estaba cobrada", "Esta cuenta ya fue cobrada desde otro equipo. No se emitió otra boleta.", true);
@@ -2353,6 +2708,7 @@ function enlazar(){
     render();
   });
   var ka = el("btnKdsAgot"); if(ka) ka.addEventListener("click", function(){ V.kdsAgot = !V.kdsAgot; render(); });
+  var ki = el("btnKdsIns"); if(ki) ki.addEventListener("click", function(){ V.kdsIns = !V.kdsIns; render(); });
   var k = el("kdsSw");
   if(k) k.addEventListener("click", function(e){
     var b = e.target.closest("button"); if(!b) return; V.kdsModo = b.dataset.modo; render();
@@ -2402,9 +2758,11 @@ function onClick(e){
     "[data-tab],[data-iniciar],[data-listo],[data-iniciar-grupo],[data-listo-grupo],[data-cerrar],[data-cerrar-grupo],[data-entregar],"+
     "[data-precios],[data-cobrar],[data-ver-comp],[data-precio-prod],[data-agotar],"+
     "[data-edit-prod],[data-borrar-prod],[data-restaurar],"+
-    "[data-edit-user],[data-pass-user],[data-toggle-user],[data-del-user],[data-cancelar],[data-notif],[data-aud-rango],[data-cola]");
+    "[data-edit-user],[data-pass-user],[data-toggle-user],[data-del-user],[data-cancelar],[data-notif],[data-aud-rango],[data-cola],"+
+    "[data-caja],[data-ver-cierre],[data-ins-mov],[data-ins-edit],[data-receta]");
   if(!t) {
     if(e.target.id==="btnNuevoUsuario") return modalUsuario(null);
+    if(e.target.id==="btnNuevoIns") return modalInsumo(null);
     if(e.target.id==="btnEnviar") return enviar();
     if(e.target.id==="btnRepetir") return repetir();
     if(e.target.id==="btnCuenta") return pedirCuenta();
@@ -2412,6 +2770,11 @@ function onClick(e){
   }
   var d = t.dataset;
 
+  if(d.caja!==undefined){ return d.caja==="cerrar" ? modalCerrarCaja() : modalAbrirCaja(); }
+  if(d.verCierre!==undefined){ return modalResultadoCierre(cierrePorId(+d.verCierre)); }
+  if(d.insMov!==undefined){ return modalMovInsumo(+d.insMov, d.tipo || "ENTRADA"); }
+  if(d.insEdit!==undefined){ return modalInsumo(+d.insEdit); }
+  if(d.receta!==undefined){ return modalReceta(+d.receta); }
   if(d.editUser!==undefined){ return modalUsuario(+d.editUser); }
   if(d.passUser!==undefined){ return modalPassword(+d.passUser); }
   if(d.toggleUser!==undefined){ return toggleUsuario(+d.toggleUser); }

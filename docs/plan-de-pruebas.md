@@ -137,6 +137,31 @@ y la cocina **no** ven el selector.
 bajar y queda fijo; nada parpadea durante el scroll; «Acceso al sistema» abre el
 sistema.
 
+### R10 · Arqueo ciego de caja (HU-09)
+1. Admin → **Caja** → «Cerrar caja».
+2. Escribir el efectivo contado **sin** que la pantalla muestre lo esperado.
+3. Intentar cobrar una cuenta con la caja cerrada; luego «Abrir caja» con un monto inicial.
+
+**Acepta si:** el resultado muestra esperado (inicial + efectivo cobrado), contado,
+faltante o sobrante y ventas por método; con la caja cerrada el cobro se rechaza;
+la otra sede sigue cobrando; el cierre queda en Auditoría.
+
+### R11 · Inventario de insumos (CC-006)
+1. Admin → **Productos** → «Receta» de un anticucho; revisar sus insumos.
+2. Anotar el stock del corazón en **Insumos**; como cocina, llevar ese plato a LISTO.
+3. Como cocina, botón **Insumos** → tocar un insumo → registrar un ingreso.
+
+**Acepta si:** el stock baja exactamente lo que dice la receta y solo una vez por
+ítem; un ítem anulado antes de cocinarse no descuenta; cocina puede registrar
+ingresos pero no ajustes; los insumos bajo el mínimo se marcan en rojo.
+
+### R12 · Buscador de clientes
+1. Cobrar una cuenta «Con nombre y documento».
+2. Abrir el cobro de otra cuenta y empezar a escribir el nombre o el documento.
+
+**Acepta si:** aparecen los clientes anteriores y, al elegir uno o escribir su
+documento completo, se rellenan nombre, tipo y número.
+
 ---
 
 ## 4. Defectos encontrados y corregidos en esta ronda
@@ -175,21 +200,23 @@ primeros se detectaron **automatizando el navegador**, no mirando la pantalla.
 
 Se declaran para que nadie los confunda con defectos:
 
-- El «tiempo real» funciona **dentro de una pestaña**. Dos dispositivos distintos
-  todavía no se sincronizan: eso llega con Socket.IO en la versión con backend.
-- Los datos viven en `localStorage`, no en PostgreSQL. Borrar los datos del
-  navegador borra la prueba.
-- No hay autenticación real: las contraseñas de prueba están a la vista y se
-  comparan en texto plano. En producción van con Argon2id contra la base.
-- Sin cierre de caja con arqueo ni buscador de clientes con autocompletado.
+- ~~Tiempo real solo dentro de una pestaña~~ → resuelto: el servidor avisa a todas
+  las tablets por Server-Sent Events.
+- ~~Datos en `localStorage`~~ → resuelto: PostgreSQL cuando hay `DATABASE_URL`;
+  sin ella corre en modo local para pruebas.
+- ~~Sin autenticación real~~ → resuelto: Argon2id y sesión firmada de 12 horas.
+- ~~Sin cierre de caja ni buscador de clientes~~ → resuelto en la segunda versión
+  (R10 y R12). Inventario de insumos agregado (R11).
+- El buscador de clientes usa los últimos 200 comprobantes; no hay un padrón de
+  clientes aparte.
 - Sin integración con SUNAT, por decisión: los comprobantes son internos.
 
 ---
 
 ## 7. Criterios para dar por lista la maqueta
 
-- [ ] Los 50 casos automatizados en verde
-- [ ] Los nueve recorridos manuales aceptados
+- [x] Los 111 casos automatizados en verde (`npm test`)
+- [ ] Los doce recorridos manuales aceptados
 - [ ] Probado en la tablet real que usará el mozo
 - [ ] Probado en la pantalla real de cocina, con las manos grasosas
 - [ ] Dos o tres noches en paralelo con el cuaderno, sin depender del sistema

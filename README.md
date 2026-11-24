@@ -49,6 +49,12 @@ public/                 Todo lo que ve el navegador
 tests/
   dominio.test.js       43 pruebas de las reglas de negocio
   datos.test.js         7 pruebas de integridad de los datos sembrados
+  api / seguridad …     API, permisos por rol, cola sin conexión, auditoría
+  caja.test.js          Arqueo ciego de caja (HU-09)
+  insumos.test.js       Inventario y descuento por receta (CC-006)
+src/
+  api.mjs               Rutas de la API y permisos por rol
+  db.mjs                PostgreSQL o modo local en memoria
 db/                     PostgreSQL: esquema, vistas y datos iniciales
 docs/
   dossier-tecnico.html  Arquitectura y decisiones (ábrelo en el navegador)
@@ -68,7 +74,7 @@ Los tres módulos son independientes: puedes tocar el CSS de la landing sin ries
 |---|---|
 | `npm start` | Levanta el servidor en modo producción |
 | `npm run dev` | Levanta el servidor de desarrollo en el puerto 5173 |
-| `npm test` | Corre las 67 pruebas automatizadas (dominio + datos + API + seguridad) |
+| `npm test` | Corre las 111 pruebas automatizadas (dominio, datos, API, seguridad, caja, insumos…) |
 | `npm run build` | Genera `dist/` con cada página en **un solo archivo** |
 | `npm run db:up` | Levanta PostgreSQL local con Docker |
 | `npm run db:sql` | Abre `psql` dentro del contenedor |
@@ -166,10 +172,13 @@ Ya no hay rol de Caja: caja y administración son la misma persona, así que cob
 5. **Admin → Comprobantes** — filtra por fechas, busca por número, cliente, mesa o producto.
 6. **Admin → Productos** — crea uno nuevo, edítalo, márcalo agotado o elimínalo.
 7. **Admin → Sede** — cambia a Fernandini y comprueba que las mesas y las ventas cambian con ella.
+8. **Admin → Caja** — cierra la caja con arqueo ciego, mira el faltante o sobrante y vuelve a abrirla.
+9. **Admin → Insumos** — revisa el stock; en Productos abre la **Receta** de un plato. Como cocina, usa el botón **Insumos** para registrar mercadería que llegó.
+10. **Cobro con cliente** — cobra con nombre y DNI; en el siguiente cobro, escribe el DNI y se completan los datos.
 
 El recorrido detallado, con lo que debe pasar en cada paso, está en `docs/plan-de-pruebas.md`.
 
-Los datos viven en el navegador (`localStorage`). El botón **Reiniciar datos** devuelve todo al estado inicial.
+Los datos viven en PostgreSQL (o en memoria del servidor si no hay `DATABASE_URL`). El botón **Reiniciar datos** devuelve todo al estado inicial.
 
 ---
 
@@ -189,22 +198,26 @@ El razonamiento completo está en `docs/dossier-tecnico.html`.
 
 ---
 
-## Lo que este proyecto todavía no es
+## Estado del proyecto
 
-Esto es la **maqueta funcional**: todo corre en el navegador, sin backend. Sirve para probar los flujos con el equipo del restaurante y decidir qué cambiar antes de invertir en la versión de producción.
+Lo que antes figuraba como pendiente para producción ya está hecho:
 
-Para producción falta, en este orden:
+1. ✅ Backend propio en Node sobre PostgreSQL (`src/db.mjs`, `src/api.mjs`)
+2. ✅ Autenticación real: Argon2id y sesión firmada con permisos por rol
+3. ✅ Tiempo real entre tablets con Server-Sent Events
+4. ✅ Cierre de caja con arqueo ciego (HU-09)
+5. ✅ Buscador de clientes con autocompletado al cobrar
+6. ✅ Despliegue listo (Railway, Render, Docker) y cola sin conexión en la tablet
 
-1. Backend con Next.js + Prisma sobre la base de `db/`
-2. Autenticación real (Argon2id, sesiones revocables)
-3. Socket.IO para que las tablets se sincronicen entre sí — hoy el «tiempo real» funciona solo dentro de una pestaña
-4. Cierre de caja con arqueo
-5. Buscador de clientes con autocompletado
-6. Despliegue y backups
-
-La hoja de ruta con las 16 etapas está en el dossier.
+Fuera de alcance por decisión: facturación electrónica con SUNAT (los comprobantes son internos).
 
 ---
+
+## Segunda versión (completa)
+
+- **Caja con arqueo ciego (HU-09).** En *Caja*, quien cierra escribe el efectivo contado sin ver lo esperado. Luego el sistema muestra esperado (monto inicial + cobros en efectivo), faltante o sobrante y las ventas por método. Con la caja cerrada no se puede cobrar hasta abrir otra jornada. Rutas: `POST /api/caja/cerrar` y `POST /api/caja/abrir`.
+- **Inventario de insumos (CC-006).** En *Insumos* se ve el stock por sede con aviso de mínimo, ingresos y ajustes por conteo. Cada producto tiene su **Receta** (en *Productos*). Cuando cocina marca un plato como listo, se descuentan sus insumos del stock de la sede, una sola vez por ítem. Rutas: `POST /api/insumos`, `POST /api/insumos/:id/movimiento` y `POST /api/recetas/:productoId`. En la pantalla de cocina, el botón **Insumos** permite registrar la mercadería que llega (solo ingresos).
+- **Buscador de clientes.** Al cobrar con datos, el nombre sugiere clientes de boletas y facturas anteriores; escribir un DNI o RUC ya usado completa el resto.
 
 ## Pendiente de tu parte
 
