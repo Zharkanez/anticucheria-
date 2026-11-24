@@ -14,6 +14,9 @@ RUN npm ci --omit=dev
 # Copiar código fuente
 COPY . .
 
+# No correr como root dentro del contenedor
+USER node
+
 # Exponer el puerto de la aplicación
 EXPOSE 5173
 

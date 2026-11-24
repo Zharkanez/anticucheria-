@@ -11,9 +11,6 @@ import {
   guardarProducto,
   cambiarEstadoProducto,
   eliminarProducto,
-  guardarUsuario,
-  cambiarPasswordUsuario,
-  eliminarUsuario,
   registrarAuditoria,
   buscarAuditoria,
   cancelarItems,
@@ -31,7 +28,16 @@ import {
   SEDES_BASE,
   PRODUCTOS_BASE
 } from "./db.mjs";
-import { crearToken, sesionDe } from "./auth.mjs";
+import { sesionDe, tokenDe, cookieSesion, cookieBorrada, faltaCabeceraCsrf } from "./auth.mjs";
+import {
+  autenticar, crearSesion, revocarSesion, canjearCodigo, cambiarMiPassword, crearCuenta, editarCuenta,
+  restablecerAcceso, listarCuentas, estadosDeCuenta, necesitaConfiguracion, crearSuperadminInicial,
+  obtenerTema, guardarTema, obtenerSeguridad, guardarSeguridad, listarSedes, editarSede, listarSesiones,
+  revocarSesionPorId, auditoriaPlataforma, resumenCuentas, ErrorCuenta, leerSesion,
+} from "./cuentas.mjs";
+import { esProduccion, permitirIntento, ipDe } from "./seguridad.mjs";
+
+const ARRANQUE = Date.now();
 
 // Quién puede hacer qué (alineado con PERMISOS de public/js/dominio.js)
 const TODOS = ["ADMIN", "CAJA", "MOZO", "COCINA"];
@@ -48,17 +54,24 @@ const PERMISO = {
   caja:          ["ADMIN", "CAJA"],
   insumos:       ["ADMIN"],
   ingresoInsumo: ["ADMIN", "COCINA"],
-  usuarios:      ["ADMIN"],
+  usuarios:      ["ADMIN", "SUPERADMIN"],   // cada uno solo gestiona los roles que le tocan (src/cuentas.mjs)
   verAuditoria:  ["ADMIN", "CAJA"],
   reset:         ["ADMIN"],
+  plataforma:    ["SUPERADMIN"],
+  tiempoReal:    ["ADMIN", "CAJA", "MOZO", "COCINA", "SUPERADMIN"],
+  miCuenta:      ["ADMIN", "CAJA", "MOZO", "COCINA", "SUPERADMIN"],
 };
+// El superadministrador NO entra a la operación (mesas, caja, ventas): no está en TODOS.
 
-// Lista de clientes SSE conectados (mozos, cocina, admin)
-const sseClients = new Set();
+// Clientes SSE conectados: res → token de su sesión (para revisarla cada minuto)
+const sseClients = new Map();
 
-export function broadcastEvent(event, data) {
-  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const res of sseClients) {
+/* El canal en tiempo real solo avisa QUÉ cambió, nunca los datos: cada pantalla vuelve a pedir
+   /api/estado y recibe solo lo que su rol puede ver. (Antes viajaban comprobantes con DNI a
+   todas las tablets, incluidas las de los mozos.) */
+export function broadcastEvent(event, _data) {
+  const payload = `event: ${event}\ndata: {"t":${Date.now()}}\n\n`;
+  for (const res of sseClients.keys()) {
     try {
       res.write(payload);
     } catch {
@@ -66,6 +79,15 @@ export function broadcastEvent(event, data) {
     }
   }
 }
+
+// Si una sesión se revoca (desactivación, restablecer acceso, cierre remoto), su canal se corta
+setInterval(async () => {
+  for (const [res, token] of sseClients) {
+    try {
+      if (!(await leerSesion(token))) { sseClients.delete(res); res.end(); }
+    } catch { /* se reintenta en la próxima vuelta */ }
+  }
+}, 60_000).unref();
 
 async function leerJson(req) {
   return new Promise((resolve, reject) => {
@@ -89,18 +111,73 @@ async function leerJson(req) {
 }
 
 function sendError(res, err) {
+  if (err instanceof ErrorCuenta) {
+    sendJson(res, err.status, { error: err.message });
+    return;
+  }
+  if (err && /^Dato inválido/.test(err.message)) {
+    sendJson(res, 400, { error: err.message });
+    return;
+  }
   console.error("[API]", err && err.message);
   sendJson(res, 500, { error: "Error interno del servidor" });
 }
 
-function sendJson(res, statusCode, data) {
+/* Sin Access-Control-Allow-Origin: la API solo la usa la propia página (mismo origen).
+   Antes respondía "*", lo que dejaba a cualquier sitio leerla si conseguía un token. */
+function sendJson(res, statusCode, data, extra = {}) {
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization"
+    "Cache-Control": "no-store",
+    ...extra
   });
   res.end(JSON.stringify(data));
+}
+
+function limitar(res, clave, opciones) {
+  const r = permitirIntento(clave, opciones);
+  if (r.ok) return false;
+  sendJson(res, 429, { error: `Demasiados intentos. Espera ${Math.ceil(r.reintentarEnSeg / 60)} minuto(s) y vuelve a probar.` },
+    { "Retry-After": String(r.reintentarEnSeg) });
+  return true;
+}
+
+/** Qué parte del estado ve cada rol. */
+async function estadoParaRol(estado, sesion) {
+  const rol = sesion.rol;
+  const e = { ...estado };
+  e.sedes = await listarSedes();
+  e.tema = await obtenerTema();
+
+  // Nunca viaja el superadministrador ni datos de credenciales a la operación
+  let usuarios = (e.usuarios || []).filter(u => u.rol !== "SUPERADMIN");
+  if (rol === "ADMIN") {
+    const estados = await estadosDeCuenta();
+    usuarios = usuarios.map(u => {
+      const x = estados[u.id] || {};
+      return { ...u, estadoCuenta: x.estadoCuenta, codigoExpira: x.codigoExpira, bloqueadoHasta: x.bloqueadoHasta, ultimoAcceso: x.ultimoAcceso };
+    });
+  } else {
+    usuarios = usuarios.map(u => ({ id: u.id, nombre: u.nombre, nombres: u.nombres, rol: u.rol, sede: u.sede, activo: u.activo, multi: u.multi }));
+  }
+  e.usuarios = usuarios;
+
+  if (rol === "MOZO" || rol === "COCINA") {
+    // Ventas, clientes (DNI/RUC), arqueos y auditoría no son de su incumbencia
+    e.comprobantes = [];
+    e.auditoria = [];
+    e.cierres = [];
+    e.movInsumos = [];
+  }
+  if (!["ADMIN", "CAJA"].includes(rol)) {
+    // Quien trabaja en una sola sede solo ve su sede
+    const s = Number(sesion.sede);
+    const deSede = (lista) => (lista || []).filter(x => Number(x.sede) === s);
+    e.mesas = deSede(e.mesas);
+    e.atenciones = deSede(e.atenciones);
+    e.notificaciones = deSede(e.notificaciones);
+  }
+  return e;
 }
 
 export async function handleApiRequest(req, res) {
@@ -109,13 +186,27 @@ export async function handleApiRequest(req, res) {
   const metodo = req.method;
 
   if (metodo === "OPTIONS") {
-    res.writeHead(204, {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization"
-    });
+    res.writeHead(204, { "Allow": "GET, POST, DELETE" });
     res.end();
     return true;
+  }
+
+  // Defensa CSRF: una petición que cambia datos con la cookie de sesión debe traer la cabecera propia
+  if (faltaCabeceraCsrf(req)) {
+    sendJson(res, 403, { error: "Petición rechazada (falta la cabecera de la aplicación)" });
+    return true;
+  }
+
+  const ip = ipDe(req);
+  const ua = req.headers["user-agent"] || null;
+  // La página propia manda X-Requested-With: cecis; a ella no se le devuelve el token en el cuerpo
+  // (lo recibe en la cookie HttpOnly, donde un script no lo puede leer).
+  const esNavegador = req.headers["x-requested-with"] === "cecis";
+  async function entregarSesion(usuario, status = 200) {
+    const { token, expira } = await crearSesion(usuario, { ip, ua });
+    const cuerpo = { ok: true, user: usuario };
+    if (!esNavegador) cuerpo.token = token;
+    sendJson(res, status, cuerpo, { "Set-Cookie": cookieSesion(req, token, expira) });
   }
 
   // 1. Health & Estado de la conexión
@@ -128,19 +219,71 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
+  // 1b. Colores de la plataforma (públicos: la pantalla de acceso ya se ve con el tema)
+  if (ruta === "/api/tema" && metodo === "GET") {
+    try {
+      const seg = await obtenerSeguridad();
+      sendJson(res, 200, { ok: true, tema: await obtenerTema(), configurar: await necesitaConfiguracion(), minLongitud: seg.minLongitud });
+    } catch (err) { sendError(res, err); }
+    return true;
+  }
+
+  // 1c. Configuración inicial: crear el primer superadministrador (exige el código del log del servidor)
+  if (ruta === "/api/setup" && metodo === "POST") {
+    if (limitar(res, "setup:" + ip, { max: 10, ventanaMs: 15 * 60_000 })) return true;
+    try {
+      const body = await leerJson(req);
+      const u = await crearSuperadminInicial({ ...body, ip });
+      await entregarSesion(u, 201);
+    } catch (err) { sendError(res, err); }
+    return true;
+  }
+
   // 3. Autenticación
   if (ruta === "/api/auth/login" && metodo === "POST") {
     try {
       const { user, password } = await leerJson(req);
-      const u = await autenticarUsuario(user, password);
-      if (!u) {
+      const quien = String(user || "").toLowerCase().slice(0, 40);
+      if (limitar(res, "login:" + ip, { max: 30, ventanaMs: 10 * 60_000 })) return true;
+      if (limitar(res, "login:" + ip + ":" + quien, { max: 10, ventanaMs: 10 * 60_000 })) return true;
+      const r = await autenticar(user, password, { ip });
+      if (!r.ok) {
+        // Mismo mensaje exista o no el usuario, esté bloqueado o pendiente de activar
         sendJson(res, 401, { error: "Usuario o contraseña incorrectos" });
         return true;
       }
-      sendJson(res, 200, { ok: true, user: u, token: crearToken(u) });
+      await entregarSesion(r.usuario);
     } catch (err) {
-      sendJson(res, 400, { error: err.message });
+      sendJson(res, 400, { error: "Solicitud no válida" });
     }
+    return true;
+  }
+
+  // 3b. Canjear un código de activación o restablecimiento y elegir contraseña
+  if (ruta === "/api/auth/canjear" && metodo === "POST") {
+    if (limitar(res, "canje:" + ip, { max: 10, ventanaMs: 15 * 60_000 })) return true;
+    try {
+      const { user, codigo, password } = await leerJson(req);
+      const u = await canjearCodigo({ user, codigo, password, ip });
+      await entregarSesion(u);
+    } catch (err) { sendError(res, err); }
+    return true;
+  }
+
+  // 3c. Cerrar sesión (revoca el token en el servidor, no solo en el navegador)
+  if (ruta === "/api/auth/salir" && metodo === "POST") {
+    const t = tokenDe(req);
+    try { if (t) await revocarSesion(t.token); } catch { /* igual se borra la cookie */ }
+    sendJson(res, 200, { ok: true }, { "Set-Cookie": cookieBorrada(req) });
+    return true;
+  }
+
+  // 3d. ¿Hay una sesión viva en esta cookie? (al recargar la página)
+  if (ruta === "/api/auth/sesion" && metodo === "GET") {
+    const ses = await sesionDe(req);
+    if (!ses) { sendJson(res, 200, { ok: false }); return true; }
+    const { sid, viaCookie, ...user } = ses;
+    sendJson(res, 200, { ok: true, user });
     return true;
   }
 
@@ -159,7 +302,7 @@ export async function handleApiRequest(req, res) {
 
   // ── A partir de aquí todo exige sesión iniciada ──
   if (!ruta.startsWith("/api/")) return false;
-  const sesion = sesionDe(req, url);
+  const sesion = await sesionDe(req);
   if (!sesion) {
     sendJson(res, 401, { error: "Sesión requerida" });
     return true;
@@ -172,14 +315,14 @@ export async function handleApiRequest(req, res) {
 
   // 2. Eventos en Tiempo Real (Server-Sent Events)
   if (ruta === "/api/events" && metodo === "GET") {
+    if (!permite("tiempoReal")) return true;
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
-      "Connection": "keep-alive",
-      "Access-Control-Allow-Origin": "*"
+      "Connection": "keep-alive"
     });
     res.write("data: connected\n\n");
-    sseClients.add(res);
+    sseClients.set(res, tokenDe(req).token);
 
     req.on("close", () => {
       sseClients.delete(res);
@@ -190,9 +333,9 @@ export async function handleApiRequest(req, res) {
   // 4. Obtener Estado Completo
   if (ruta === "/api/estado" && metodo === "GET") {
     try {
-      const sede = url.searchParams.get("sede") ? parseInt(url.searchParams.get("sede"), 10) : null;
-      const estado = await getEstado(sede);
-      sendJson(res, 200, { ok: true, s: estado, isPostgres });
+      if (!permite("estado")) return true;
+      const estado = await getEstado(null);
+      sendJson(res, 200, { ok: true, s: await estadoParaRol(estado, sesion), isPostgres });
     } catch (err) {
       sendError(res, err);
     }
@@ -431,6 +574,11 @@ export async function handleApiRequest(req, res) {
 
   // 13. Reiniciar Datos
   if (ruta === "/api/reset" && metodo === "POST") {
+    if (esProduccion) {
+      // Borraría ventas y comprobantes reales: en producción no existe
+      sendJson(res, 404, { error: "No disponible en producción" });
+      return true;
+    }
     if (!permite("reset")) return true;
     try {
       await resetDatabase();
@@ -461,6 +609,7 @@ export async function handleApiRequest(req, res) {
 
   // 14. Registrar Auditoría
   if (ruta === "/api/auditoria" && metodo === "POST") {
+    if (!permite("auditar")) return true;
     try {
       const { accion, detalle } = await leerJson(req);
       const reg = await registrarAuditoria({ accion, detalle, usuario: sesion.nombre });
@@ -472,50 +621,123 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  // 15. Gestión de Cuentas y Personal (Admin)
+  // 15. Cuentas del personal. Nadie escribe la contraseña de otro: se generan códigos de un solo uso.
+  if (ruta === "/api/cuentas" && metodo === "GET") {
+    if (!permite("usuarios")) return true;
+    try {
+      sendJson(res, 200, { ok: true, cuentas: await listarCuentas(sesion) });
+    } catch (err) { sendError(res, err); }
+    return true;
+  }
+
   if (ruta === "/api/usuarios" && metodo === "POST") {
     if (!permite("usuarios")) return true;
     try {
       const body = await leerJson(req);
-      const resUser = await guardarUsuario({ ...body, adminUser: sesion.nombre });
-      broadcastEvent("usuario_actualizado", resUser);
-      sendJson(res, body.id ? 200 : 201, { ok: true, user: resUser });
-    } catch (err) {
-      sendJson(res, 400, { error: err.message });
-    }
+      if (body.password) {
+        sendJson(res, 400, { error: "Las contraseñas ya no se asignan: la persona elige la suya con el código de activación" });
+        return true;
+      }
+      if (body.id) {
+        const u = await editarCuenta(sesion, body.id, body, { ip });
+        broadcastEvent("usuario_actualizado");
+        sendJson(res, 200, { ok: true, user: u });
+      } else {
+        const r = await crearCuenta(sesion, body, { ip });
+        broadcastEvent("usuario_actualizado");
+        // El código viaja solo en esta respuesta; en la base queda su hash
+        sendJson(res, 201, { ok: true, user: r.usuario, codigo: r.codigo, expira: r.expira });
+      }
+    } catch (err) { sendError(res, err); }
     return true;
   }
 
-  if (ruta.startsWith("/api/usuarios/") && ruta.endsWith("/password") && metodo === "POST") {
+  const mRest = ruta.match(/^\/api\/usuarios\/(\d+)\/restablecer$/);
+  if (mRest && metodo === "POST") {
     if (!permite("usuarios")) return true;
     try {
-      const parts = ruta.split("/");
-      const id = parseInt(parts[3], 10);
-      const body = await leerJson(req);
-      const resPass = await cambiarPasswordUsuario({ id, password: body.password, adminUser: sesion.nombre });
-      broadcastEvent("usuario_actualizado", { id });
-      sendJson(res, 200, resPass);
-    } catch (err) {
-      sendJson(res, 400, { error: err.message });
-    }
+      const r = await restablecerAcceso(sesion, Number(mRest[1]), { ip });
+      broadcastEvent("usuario_actualizado");
+      sendJson(res, 200, r);
+    } catch (err) { sendError(res, err); }
     return true;
   }
 
-  if (ruta.startsWith("/api/usuarios/") && metodo === "DELETE") {
+  if (/^\/api\/usuarios\/\d+\/password$/.test(ruta) && metodo === "POST") {
+    sendJson(res, 410, { error: "Ya no se asignan contraseñas. Usa «Restablecer acceso» para generar un código de un solo uso." });
+    return true;
+  }
+
+  const mDel = ruta.match(/^\/api\/usuarios\/(\d+)$/);
+  if (mDel && metodo === "DELETE") {
     if (!permite("usuarios")) return true;
     try {
-      const parts = ruta.split("/");
-      const id = parseInt(parts[3], 10);
+      const id = Number(mDel[1]);
       if (id === Number(sesion.id)) {
         sendJson(res, 400, { error: "No puedes eliminar tu propia cuenta" });
         return true;
       }
-      const resDel = await eliminarUsuario({ id, adminUser: sesion.nombre });
-      broadcastEvent("usuario_eliminado", resDel);
-      sendJson(res, 200, resDel);
-    } catch (err) {
-      sendJson(res, 400, { error: err.message });
-    }
+      // Baja lógica: la cuenta se desactiva y sus sesiones se cierran; el historial queda intacto
+      const u = await editarCuenta(sesion, id, { activo: false }, { ip });
+      broadcastEvent("usuario_eliminado");
+      sendJson(res, 200, { ok: true, id, accion: "DESACTIVADO", user: u.user });
+    } catch (err) { sendError(res, err); }
+    return true;
+  }
+
+  // 16. Mi cuenta: cambiar la contraseña propia sabiendo la actual
+  if (ruta === "/api/auth/cambiar" && metodo === "POST") {
+    if (!permite("miCuenta")) return true;
+    if (limitar(res, "cambio:" + sesion.id, { max: 10, ventanaMs: 15 * 60_000 })) return true;
+    try {
+      const { actual, nueva } = await leerJson(req);
+      await cambiarMiPassword(sesion, { actual, nueva, ip });
+      sendJson(res, 200, { ok: true });
+    } catch (err) { sendError(res, err); }
+    return true;
+  }
+
+  // 17. Panel del superadministrador (plataforma, no operación)
+  if (ruta.startsWith("/api/super/")) {
+    if (!permite("plataforma")) return true;
+    try {
+      if (ruta === "/api/super/estado" && metodo === "GET") {
+        const [sedes, cuentas, resumen, sesiones, seguridad, tema, auditoria] = await Promise.all([
+          listarSedes(), listarCuentas(sesion), resumenCuentas(), listarSesiones(), obtenerSeguridad(), obtenerTema(), auditoriaPlataforma(150)
+        ]);
+        sendJson(res, 200, { ok: true, s: {
+          sedes, cuentas, resumen, sesiones, seguridad, tema, auditoria,
+          sistema: {
+            postgres: isPostgres, entorno: esProduccion ? "producción" : "desarrollo",
+            node: process.version, arranque: ARRANQUE, version: "3.0.0"
+          }
+        } });
+        return true;
+      }
+      if (ruta === "/api/super/tema" && metodo === "POST") {
+        const tema = await guardarTema(sesion, await leerJson(req));
+        broadcastEvent("tema_actualizado");
+        sendJson(res, 200, { ok: true, tema });
+        return true;
+      }
+      if (ruta === "/api/super/seguridad" && metodo === "POST") {
+        sendJson(res, 200, { ok: true, seguridad: await guardarSeguridad(sesion, await leerJson(req)) });
+        return true;
+      }
+      const mSede = ruta.match(/^\/api\/super\/sedes\/(\d+)$/);
+      if (mSede && metodo === "POST") {
+        const sede = await editarSede(sesion, Number(mSede[1]), await leerJson(req));
+        broadcastEvent("sede_actualizada");
+        sendJson(res, 200, { ok: true, sede });
+        return true;
+      }
+      const mSes = ruta.match(/^\/api\/super\/sesiones\/(\d+)\/cerrar$/);
+      if (mSes && metodo === "POST") {
+        sendJson(res, 200, await revocarSesionPorId(sesion, Number(mSes[1])));
+        return true;
+      }
+      sendJson(res, 404, { error: "Ruta no encontrada" });
+    } catch (err) { sendError(res, err); }
     return true;
   }
 

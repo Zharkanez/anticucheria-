@@ -57,6 +57,9 @@ var LS = "cecis_sistema_v2";
 
 /* ══════════════════ CAPA DE API Y BASE DE DATOS DINÁMICA ══════════════════ */
 var SES_KEY = "cecis_sesion";
+var TEMA_KEY = "cecis_tema";
+var PUBLICO = { configurar:false, minLongitud:10 };   // lo que se sabe antes de iniciar sesión
+var SP = null;                                        // estado del panel del superadministrador
 /* Cola de envíos: si el Wi-Fi se corta al enviar una comanda, se guarda en la tablet
    (localStorage) y se reenvía sola cuando vuelve la señal. Así no se pierde ningún pedido. */
 var COLA_KEY = "cecis_cola_envios";
@@ -79,8 +82,8 @@ var API = {
   },
   async req(url, metodo, body) {
     try {
-      var opt = { method: metodo || "GET", headers: {} };
-      if (this.token) opt.headers["Authorization"] = "Bearer " + this.token;
+      // La sesión viaja en una cookie HttpOnly (el script no la ve). Esta cabecera es la defensa anti-CSRF.
+      var opt = { method: metodo || "GET", headers: { "X-Requested-With": "cecis" }, credentials: "same-origin" };
       if (body) {
         opt.headers["Content-Type"] = "application/json";
         opt.body = JSON.stringify(body);
@@ -89,7 +92,7 @@ var API = {
       this.red = false;
       this.ultimoStatus = res.status;
       this.ultimoError = null;
-      if (res.status === 401 && this.token && url !== "/api/auth/login") {
+      if (res.status === 401 && this.token && url.indexOf("/api/auth/") !== 0) {
         cerrarSesion("Tu sesión expiró. Vuelve a iniciar sesión.");
         return null;
       }
@@ -179,25 +182,39 @@ var API = {
       this._vaciando = false;
     }
   },
+  /* this.token ya no guarda el token (vive en la cookie HttpOnly): solo marca que hay sesión. */
   async login(user, password) {
     var r = await this.req("/api/auth/login", "POST", { user: user, password: password });
-    if (r && r.ok && r.token) {
-      this.token = r.token;
-      try { sessionStorage.setItem(SES_KEY, JSON.stringify({ token: r.token, user: r.user })); } catch(e) {}
-    }
+    if (r && r.ok && r.user) this.token = "cookie";
     return r;
   },
-  olvidarSesion() {
+  async canjear(user, codigo, password) {
+    var r = await this.req("/api/auth/canjear", "POST", { user: user, codigo: codigo, password: password });
+    if (r && r.ok && r.user) this.token = "cookie";
+    return r;
+  },
+  async configurar(datos) {
+    var r = await this.req("/api/setup", "POST", datos);
+    if (r && r.ok && r.user) this.token = "cookie";
+    return r;
+  },
+  async sesionActual() {
+    var r = await this.req("/api/auth/sesion");
+    if (r && r.ok && r.user) this.token = "cookie";
+    return r;
+  },
+  olvidarSesion(avisarServidor) {
+    if (avisarServidor !== false) this.req("/api/auth/salir", "POST");   // revoca la sesión en el servidor
     this.token = null;
     this._ultimoHash = "";
     if (this._es) { try { this._es.close(); } catch(e) {} this._es = null; }
-    try { sessionStorage.removeItem(SES_KEY); } catch(e) {}
   },
   async sincronizar(forzar) {
     if (!this.token) return;
     if (!forzar && this.estaBloqueado()) return;
     // Primero se envía lo que quedó guardado sin conexión; si no, el servidor lo pisaría
     // (si el servidor responde pero un envío sigue fallando, la pantalla igual se actualiza)
+    if (esSuper()) return this.sincronizarSuper();
     if (leerCola().length && !(await this.vaciarCola()) && this.red) return;
     var data = await this.req("/api/estado");
     if (!data && this.red) { this.marcarOffline(true); return; }
@@ -213,9 +230,26 @@ var API = {
       this._ultimoHash = hash;
       var antes = pendientesIds();
       S = data.s;
+      if (S.tema) aplicarTema(S.tema);
+      if (S.sedes) actualizarSedes(S.sedes);
       avisarNotificacionesNuevas(antes);
       actualizarBadgeBd();
       render();
+    }
+  },
+  async sincronizarSuper() {
+    var data = await this.req("/api/super/estado");
+    if (!data && this.red) { this.marcarOffline(true); return; }
+    if (data && data.ok && data.s) {
+      this.marcarOffline(false);
+      this.isPostgres = !!data.s.sistema.postgres;
+      var hash = JSON.stringify([data.s.cuentas, data.s.sesiones.length, data.s.auditoria.length && data.s.auditoria[0].id, data.s.tema, data.s.seguridad, data.s.sedes]);
+      if (hash === this._ultimoHash) return;
+      this._ultimoHash = hash;
+      SP = data.s;
+      aplicarTema(SP.tema);
+      actualizarSedes(SP.sedes);
+      if (!el("modal").innerHTML) render();
     }
   },
   calcularHash(s) {
@@ -243,6 +277,8 @@ var API = {
       "#" + (s.cierres || []).length;
     var insStr = (s.insumos || []).map(function(i){ return i.id + ":" + i.minimo + ":" + JSON.stringify(i.stock); }).join("|") +
       "#" + JSON.stringify(s.recetas || {}).length + "#" + ((s.movInsumos || [])[0] || {}).id;
+    userStr += "#" + (s.usuarios || []).map(function(u){ return (u.estadoCuenta||"") + (u.codigoExpira||""); }).join(",") +
+      "#" + JSON.stringify(s.tema || {}) + JSON.stringify(s.sedes || []);
     return atStr + "||" + prodStr + "||" + userStr + "||" + cpCount + "||" + audLen + ":" + audLast + "||" + notStr + "||" + cajaStr + "||" + insStr;
   },
   async abrirAtencion(mesaId, mozoId, comensales, nombreRef, sede) {
@@ -345,13 +381,16 @@ var API = {
     this.bloquearSync(800);
     return await this.req("/api/usuarios", "POST", data);
   },
-  async cambiarPassword(id, password, adminUser) {
+  async restablecerAcceso(id) {
     this.bloquearSync(800);
-    return await this.req("/api/usuarios/" + id + "/password", "POST", { password: password, adminUser: adminUser });
+    return await this.req("/api/usuarios/" + id + "/restablecer", "POST", {});
   },
-  async eliminarUsuario(id, adminUser) {
-    this.bloquearSync(800);
-    return await this.req("/api/usuarios/" + id, "DELETE", { adminUser: adminUser });
+  async cambiarMiPassword(actual, nueva) {
+    return await this.req("/api/auth/cambiar", "POST", { actual: actual, nueva: nueva });
+  },
+  async super(ruta, body) {
+    this.bloquearSync(600);
+    return await this.req("/api/super/" + ruta, "POST", body || {});
   },
   async reset() {
     this.bloquearSync(800);
@@ -361,7 +400,7 @@ var API = {
     if (typeof EventSource === "undefined" || !this.token || this._es) return;
     try {
       var self = this;
-      var es = new EventSource("/api/events?token=" + encodeURIComponent(this.token));
+      var es = new EventSource("/api/events");   // la cookie de sesión viaja sola (mismo origen)
       this._es = es;
       es.onerror = function() {
         // Si el navegador cerró el canal (corte de red o reinicio del servidor), se reabre solo
@@ -373,7 +412,7 @@ var API = {
       es.onmessage = function() {
         if (!self.estaBloqueado()) self.sincronizar(false);
       };
-      var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "usuario_actualizado", "usuario_eliminado", "base_reiniciada", "precios_asignados", "auditoria_registrada", "notificacion", "item_anulado", "caja_actualizada", "insumos_actualizados"];
+      var evts = ["comanda_agregada", "items_actualizados", "atencion_abierta", "comprobante_emitido", "producto_actualizado", "producto_eliminado", "usuario_actualizado", "usuario_eliminado", "base_reiniciada", "precios_asignados", "auditoria_registrada", "notificacion", "item_anulado", "caja_actualizada", "insumos_actualizados", "tema_actualizado", "sede_actualizada"];
       evts.forEach(function(ev) {
         es.addEventListener(ev, function() {
           if (!self.estaBloqueado()) {
@@ -799,7 +838,7 @@ var ESTADOS = {PENDIENTE:["b-pend","Pendiente"], EN_PREPARACION:["b-prep","En pr
 function badge(e){ var x=ESTADOS[e]; return '<span class="badge '+x[0]+'">'+x[1]+'</span>'; }
 
 /* ══════════════════ VISTA ══════════════════ */
-var V = {user:null, sede:1, vista:"salon", aud:{desde:"", hasta:"", q:"", clave:"", res:null, cargando:false, error:false}, kdsAgot:false, kdsIns:false, tab:"dash", mesaId:null, mesaRef:null, colaFiltro:"todos", cat:0, borrador:[], kdsModo:"pedido",
+var V = {user:null, acceso:"login", sede:1, vista:"salon", aud:{desde:"", hasta:"", q:"", clave:"", res:null, cargando:false, error:false}, kdsAgot:false, kdsIns:false, tab:"dash", mesaId:null, mesaRef:null, colaFiltro:"todos", cat:0, borrador:[], kdsModo:"pedido",
   tkAbierto:false, filtros:{desde:"", hasta:"", q:"", metodo:""}, qProd:"", verArchivados:false};
 
 function barraPrueba(){
@@ -808,13 +847,14 @@ function barraPrueba(){
 function login(user){
   V.user = user;
   V.sede = Number(user.sede) || 1;
-  V.vista = user.rol==="COCINA" ? "cocina" : (user.rol==="MOZO" ? "salon" : "admin");
+  V.vista = user.rol==="SUPERADMIN" ? "super" : user.rol==="COCINA" ? "cocina" : (user.rol==="MOZO" ? "salon" : "admin");
+  V.tab = user.rol==="SUPERADMIN" ? "inicio" : "dash";
   var dw = el("demoWho"); if(dw) dw.textContent = user.nombre+" · "+user.rol+" · "+sedeDe(V.sede).nombre;
   render();
 }
-function salir(){
-  API.olvidarSesion();
-  V.user=null;
+function salir(avisarServidor){
+  API.olvidarSesion(avisarServidor);
+  V.user=null; SP=null; V.acceso="login";
   var dw = el("demoWho"); if(dw) dw.textContent="sin sesión";
   render();
 }
@@ -829,7 +869,8 @@ function render(){
   app.classList.toggle("sin-anim", pantalla === ultimaPantalla);
   ultimaPantalla = pantalla;
   barraPrueba();
-  if(!V.user){ app.innerHTML = vLogin(); enlazarLogin(); return; }
+  if(!V.user){ app.innerHTML = vAcceso(); enlazarAcceso(); return; }
+  if(V.vista==="super"){ app.innerHTML = vSuper(); enlazar(); enlazarSuper(); return; }
   if(V.vista==="cocina"){ app.innerHTML = vCocina(); }
   else if(V.vista==="salon"){ app.innerHTML = vSalon(); }
   else if(V.vista==="mesa"){ app.innerHTML = vMesa(); }
@@ -839,35 +880,157 @@ function render(){
 }
 
 function cerrarSesion(motivo){
-  if(!V.user) { API.olvidarSesion(); return; }
-  salir();
+  if(!V.user) { API.olvidarSesion(false); return; }
+  salir(false);
   if(motivo) toast("Sesión cerrada", motivo, true);
 }
 
-/* ── login ── */
-function vLogin(){
-  return '<div class="login"><form class="login-card" id="fLogin">'+
+/* ── acceso: iniciar sesión, canjear código, olvido, configuración inicial ── */
+function vAcceso(){
+  if(PUBLICO.configurar) return vSetup();
+  if(V.acceso==="codigo") return vCanje();
+  if(V.acceso==="olvido") return vOlvido();
+  return vLogin();
+}
+function enlazarAcceso(){
+  if(PUBLICO.configurar) return enlazarSetup();
+  var irA = function(v){ return function(e){ e.preventDefault(); V.acceso = v; render(); }; };
+  document.querySelectorAll("[data-acceso]").forEach(function(a){ a.addEventListener("click", irA(a.dataset.acceso)); });
+  if(V.acceso==="codigo") return enlazarCanje();
+  if(V.acceso==="olvido") return;
+  enlazarLogin();
+}
+function tarjetaAcceso(titulo, sub, cuerpo){
+  return '<div class="login"><form class="login-card" id="fAcceso" autocomplete="on" novalidate>'+
     '<div class="login-logo"><img src="'+LOGO+'" alt="Cecis"></div>'+
-    '<h1>Cecis</h1><div class="sub">Sistema de Punto de Venta</div>'+
-    '<div class="fld"><label>Usuario</label><input id="iUser" placeholder="Ingresa tu usuario" autocomplete="off" autocapitalize="off" required></div>'+
-    '<div class="fld"><label>Contraseña</label><input id="iPass" type="password" placeholder="Ingresa tu contraseña" required></div>'+
+    '<h1>'+esc(titulo)+'</h1>'+(sub.length > 40 ? '<p class="desc">'+sub+'</p>' : '<div class="sub">'+sub+'</div>')+cuerpo+'</form></div>';
+}
+function vLogin(){
+  return tarjetaAcceso("Cecis", "Sistema de Punto de Venta",
+    '<div class="fld"><label for="iUser">Usuario</label><input id="iUser" name="username" placeholder="Ingresa tu usuario" autocomplete="username" autocapitalize="off" spellcheck="false" required></div>'+
+    '<div class="fld"><label for="iPass">Contraseña</label><input id="iPass" name="password" type="password" placeholder="Ingresa tu contraseña" autocomplete="current-password" required></div>'+
     '<button class="btn" type="submit" style="width:100%; margin-top:20px">Iniciar sesión</button>'+
-    '<div class="err" id="errL"></div>'+
-    '</form></div>';
+    '<div class="err" id="errL" role="alert"></div>'+
+    '<div class="acceso-links"><a href="#" data-acceso="codigo">Tengo un código de activación</a><a href="#" data-acceso="olvido">¿Olvidaste tu contraseña?</a></div>');
 }
 function enlazarLogin(){
-  el("fLogin").addEventListener("submit", async function(e){
+  el("fAcceso").addEventListener("submit", async function(e){
     e.preventDefault();
     var us = el("iUser").value.trim().toLowerCase(), cl = el("iPass").value;
+    if(!us || !cl){ el("errL").textContent = "Escribe tu usuario y tu contraseña."; return; }
+    var btn = e.target.querySelector("button[type=submit]"); btn.disabled = true;
     var apiRes = await API.login(us, cl);
-    if(apiRes && apiRes.ok && apiRes.user && apiRes.token){
-      login(apiRes.user);
-      await API.sincronizar(true);
-      API.iniciarSSE();
-      return;
+    btn.disabled = false;
+    if(apiRes && apiRes.ok && apiRes.user){
+      return entrar(apiRes.user);
     }
-    el("errL").textContent = "Usuario o contraseña incorrectos.";
+    el("errL").textContent = API.ultimoStatus === 429 ? API.ultimoError :
+      API.red ? "No hay conexión con el servidor." :
+      "Usuario o contraseña incorrectos. Si fallaste varias veces, la cuenta se bloquea unos minutos.";
     el("iPass").value = ""; el("iPass").focus();
+  });
+}
+async function entrar(user){
+  login(user);
+  await API.sincronizar(true);
+  API.iniciarSSE();
+}
+function reglasClave(){
+  return '<ul class="reglas" id="reglas">'+
+    '<li data-r="len">Al menos '+PUBLICO.minLongitud+' caracteres</li>'+
+    '<li data-r="mix">Letras y números</li>'+
+    '<li data-r="usr">Que no contenga tu usuario</li>'+
+    '<li data-r="igual">Las dos coinciden</li></ul>';
+}
+function revisarReglas(user, p1, p2){
+  var ok = {
+    len: p1.length >= PUBLICO.minLongitud,
+    mix: /[A-Za-zÁÉÍÓÚÑáéíóúñ]/.test(p1) && /[0-9]/.test(p1),
+    usr: !user || user.length < 3 || p1.toLowerCase().indexOf(user.toLowerCase()) < 0,
+    igual: p1.length > 0 && p1 === p2
+  };
+  document.querySelectorAll("#reglas li").forEach(function(li){ li.classList.toggle("ok", !!ok[li.dataset.r]); });
+  return ok.len && ok.mix && ok.usr && ok.igual;
+}
+function formatearCodigo(input){
+  input.addEventListener("input", function(){
+    var v = input.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+    input.value = v.replace(/(.{4})(?=.)/g, "$1-");
+  });
+}
+function vCanje(){
+  return tarjetaAcceso("Activa tu cuenta", "Escribe el código que te dio tu administrador y elige tu contraseña. Solo tú la sabrás.",
+    '<div class="fld"><label for="cUser">Usuario</label><input id="cUser" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required></div>'+
+    '<div class="fld"><label for="cCod">Código de un solo uso</label><input id="cCod" class="codigo-in" placeholder="XXXX-XXXX-XXXX" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" inputmode="text" required></div>'+
+    '<div class="fld"><label for="cP1">Contraseña nueva</label><input id="cP1" type="password" autocomplete="new-password" required></div>'+
+    '<div class="fld"><label for="cP2">Repite la contraseña</label><input id="cP2" type="password" autocomplete="new-password" required></div>'+
+    reglasClave()+
+    '<button class="btn" type="submit" style="width:100%; margin-top:14px">Guardar y entrar</button>'+
+    '<div class="err" id="errC" role="alert"></div>'+
+    '<div class="acceso-links"><a href="#" data-acceso="login">← Volver a iniciar sesión</a></div>');
+}
+function enlazarCanje(){
+  formatearCodigo(el("cCod"));
+  var rev = function(){ revisarReglas(el("cUser").value.trim(), el("cP1").value, el("cP2").value); };
+  ["cUser","cP1","cP2"].forEach(function(id){ el(id).addEventListener("input", rev); });
+  el("fAcceso").addEventListener("submit", async function(e){
+    e.preventDefault();
+    var us = el("cUser").value.trim().toLowerCase(), cod = el("cCod").value, p1 = el("cP1").value, p2 = el("cP2").value;
+    if(!us || cod.replace(/[^A-Z0-9]/gi,"").length !== 12){ el("errC").textContent = "Escribe tu usuario y los 12 caracteres del código."; return; }
+    if(!revisarReglas(us, p1, p2)){ el("errC").textContent = "La contraseña aún no cumple todas las reglas."; return; }
+    var btn = e.target.querySelector("button[type=submit]"); btn.disabled = true;
+    var r = await API.canjear(us, cod, p1);
+    btn.disabled = false;
+    if(r && r.ok && r.user){
+      toast("Contraseña guardada", "Bienvenido, "+r.user.nombre+". Desde ahora entras con tu usuario y tu contraseña.");
+      V.acceso = "login";
+      return entrar(r.user);
+    }
+    el("errC").textContent = API.ultimoError || (API.red ? "No hay conexión con el servidor." : "No se pudo activar la cuenta.");
+  });
+}
+function vOlvido(){
+  return tarjetaAcceso("¿Olvidaste tu contraseña?", "Por seguridad nadie puede verla ni enviártela, ni siquiera el administrador.",
+    '<ol class="pasos-olvido">'+
+      '<li>Pide a tu administrador que pulse <b>«Restablecer acceso»</b> en tu cuenta.</li>'+
+      '<li>Te dará un <b>código de un solo uso</b> (12 letras y números). Vence en unas horas.</li>'+
+      '<li>Escríbelo aquí con tu usuario y elige una contraseña nueva.</li>'+
+    '</ol>'+
+    '<p class="desc" style="margin-top:6px">Si eres administrador, el código te lo da el superadministrador.</p>'+
+    '<button class="btn" type="button" data-acceso="codigo" style="width:100%; margin-top:16px">Ya tengo mi código</button>'+
+    '<div class="acceso-links"><a href="#" data-acceso="login">← Volver a iniciar sesión</a></div>');
+}
+function vSetup(){
+  return tarjetaAcceso("Configuración inicial", "Crea la cuenta del superadministrador. Solo se hace una vez.",
+    '<div class="fld"><label for="sTok">Código de instalación</label><input id="sTok" autocomplete="off" spellcheck="false" placeholder="Aparece en el registro (log) del servidor" required></div>'+
+    '<div class="fld"><label for="sUser">Usuario</label><input id="sUser" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Ej. jose.apestegui" required></div>'+
+    '<div class="fld"><label for="sNom">Nombres</label><input id="sNom" autocomplete="given-name" required></div>'+
+    '<div class="fld"><label for="sApe">Apellidos</label><input id="sApe" autocomplete="family-name"></div>'+
+    '<div class="fld"><label for="cP1">Contraseña</label><input id="cP1" type="password" autocomplete="new-password" required></div>'+
+    '<div class="fld"><label for="cP2">Repite la contraseña</label><input id="cP2" type="password" autocomplete="new-password" required></div>'+
+    reglasClave()+
+    '<button class="btn" type="submit" style="width:100%; margin-top:14px">Crear superadministrador</button>'+
+    '<div class="err" id="errS" role="alert"></div>');
+}
+function enlazarSetup(){
+  var min = Math.max(PUBLICO.minLongitud, 12);
+  var li = document.querySelector('#reglas li[data-r="len"]'); if(li) li.textContent = "Al menos "+min+" caracteres";
+  var minAnterior = PUBLICO.minLongitud;
+  var rev = function(){ PUBLICO.minLongitud = min; var r = revisarReglas(el("sUser").value.trim(), el("cP1").value, el("cP2").value); PUBLICO.minLongitud = minAnterior; return r; };
+  ["sUser","cP1","cP2"].forEach(function(id){ el(id).addEventListener("input", rev); });
+  el("fAcceso").addEventListener("submit", async function(e){
+    e.preventDefault();
+    if(!rev()){ el("errS").textContent = "La contraseña aún no cumple todas las reglas."; return; }
+    var btn = e.target.querySelector("button[type=submit]"); btn.disabled = true;
+    var r = await API.configurar({ token: el("sTok").value.trim(), user: el("sUser").value.trim().toLowerCase(),
+      nombres: el("sNom").value.trim(), apellidos: el("sApe").value.trim(), password: el("cP1").value });
+    btn.disabled = false;
+    if(r && r.ok && r.user){
+      PUBLICO.configurar = false;
+      toast("Plataforma lista", "Ahora crea las cuentas de los administradores.");
+      return entrar(r.user);
+    }
+    el("errS").textContent = API.ultimoError || "No se pudo completar la configuración.";
   });
 }
 
@@ -882,6 +1045,7 @@ function cabecera(extra){
       }).join("")+'</div>'
       : '<span class="chip"><i></i>'+esc(sedeDe(V.sede).nombre)+'</span>')+
     '<span class="sp"></span>'+ avisoConexion() + (extra||'') + ' ' + campana() + dbBadge +
+    '<button class="btn o sm" id="btnMiClave" type="button" title="Cambiar mi contraseña">Mi contraseña</button>'+
     '<button class="btn o sm" id="btnSalir" type="button">Salir</button>'+
   '</div>';
 }
@@ -1851,51 +2015,67 @@ function tabRep(){
       '<td class="num">'+(total?Math.round(prods[k].imp/total*100):0)+' %</td></tr>';
   });
   h += '</tbody></table></div>';
-  h += '<div class="split mt"><button class="btn o" type="button" onclick="window.print()">Imprimir reporte</button></div>';
+  h += '<div class="split mt"><button class="btn o" type="button" data-imprimir="1">Imprimir reporte</button></div>';
   return h;
 }
 
+/* ── Personal: el administrador gestiona mozos y cocina. Nunca ve ni escribe contraseñas. ── */
+var ROLES_OPERACION = ["MOZO","COCINA","CAJA"];
+function badgeRol(rol){
+  return rol === "SUPERADMIN" ? '<span class="badge b-super">Superadmin</span>' :
+         rol === "ADMIN" ? '<span class="badge b-admin">Administrador</span>' :
+         rol === "COCINA" ? '<span class="badge b-cocina">Cocina</span>' :
+         rol === "CAJA" ? '<span class="badge b-admin">Caja</span>' :
+         '<span class="badge b-mozo">Mozo</span>';
+}
+function fechaHora(ts){ return ts ? fechaCorta(ts) : "—"; }
+function badgeCuenta(u){
+  var e = u.estadoCuenta || (u.activo === false ? "INACTIVA" : "ACTIVA");
+  if(e==="PENDIENTE") return '<span class="badge b-pend" title="Aún no elige su contraseña">Por activar</span><div class="muted mini">código vence '+fechaHora(u.codigoExpira)+'</div>';
+  if(e==="CODIGO_VENCIDO") return '<span class="badge b-anul" style="text-decoration:none">Código vencido</span><div class="muted mini">genera uno nuevo</div>';
+  if(e==="BLOQUEADA") return '<span class="badge b-bloq">Bloqueada</span><div class="muted mini">'+(u.bloqueadoHasta && u.bloqueadoHasta - Date.now() > 864e5*365 ? "clave de demostración" : "hasta "+hora(u.bloqueadoHasta))+'</div>';
+  if(e==="INACTIVA") return '<span class="badge b-inactivo">Inactiva</span>';
+  return '<span class="badge b-listo">Activa</span>';
+}
+function filaCuenta(u){
+  var e = u.estadoCuenta || "ACTIVA";
+  var pendiente = e==="PENDIENTE" || e==="CODIGO_VENCIDO";
+  var sedeNom = u.multi ? "Multisede" : esc(sedeDe(u.sede).nombre);
+  var propio = V.user && Number(u.id) === Number(V.user.id);
+  if(propio) return '<tr><td><b>'+esc(u.user)+'</b> <span class="muted mini">(tú)</span></td><td>'+esc(u.nombre || u.user)+'</td><td>'+badgeRol(u.rol)+'</td><td>'+sedeNom+'</td><td>'+badgeCuenta(u)+'</td><td class="muted">'+fechaHora(u.ultimoAcceso)+'</td>'+
+    '<td style="text-align:right"><button class="btn o sm" type="button" data-edit-user="'+u.id+'">Editar</button></td></tr>';
+  return '<tr>'+
+    '<td><b>'+esc(u.user)+'</b></td>'+
+    '<td>'+esc(u.nombre || u.nombres || u.user)+'</td>'+
+    '<td>'+badgeRol(u.rol)+'</td>'+
+    '<td>'+sedeNom+'</td>'+
+    '<td>'+badgeCuenta(u)+'</td>'+
+    '<td class="muted">'+fechaHora(u.ultimoAcceso)+'</td>'+
+    '<td style="text-align:right; white-space:nowrap">'+
+      '<button class="btn o sm" type="button" data-edit-user="'+u.id+'" style="margin-right:6px">Editar</button>'+
+      (u.activo !== false ? '<button class="btn o sm" type="button" data-pass-user="'+u.id+'" style="margin-right:6px" title="Anula la contraseña actual y genera un código de un solo uso">'+(pendiente ? "Nuevo código" : "Restablecer acceso")+'</button>' : '')+
+      (u.activo !== false ?
+        '<button class="btn o sm" type="button" data-toggle-user="'+u.id+'" style="color:var(--ambar)">Desactivar</button>' :
+        '<button class="btn g sm" type="button" data-toggle-user="'+u.id+'">Reactivar</button>')+
+    '</td></tr>';
+}
+function tablaCuentas(lista){
+  return '<div class="tw"><table><thead><tr>'+
+    '<th>Usuario</th><th>Nombre</th><th>Rol</th><th>Sede</th><th>Estado</th><th>Último acceso</th><th style="text-align:right">Acciones</th>'+
+    '</tr></thead><tbody>'+lista.map(filaCuenta).join("")+'</tbody></table></div>';
+}
 function tabUsers(){
-  var lista = (S.usuarios || USUARIOS).slice();
+  var lista = (S.usuarios || []).filter(function(u){ return ROLES_OPERACION.indexOf(u.rol) >= 0; });
   var h = '<div class="split" style="justify-content:space-between; align-items:flex-start; margin-bottom:16px">'+
-    '<div><h2 class="tit">Personal y Cuentas de Acceso</h2>'+
-    '<p class="sub">Administración de usuarios para mozos, cocina y administradores. Cualquier cambio queda grabado en la base de datos y en Auditoría.</p></div>'+
+    '<div><h2 class="tit">Personal</h2>'+
+    '<p class="sub">Cuentas de mozos y cocina. Al crear una cuenta se genera un <b>código de un solo uso</b>: entrégaselo a la persona y ella elige su propia contraseña. Nadie más la conoce.</p></div>'+
     '<button class="btn" id="btnNuevoUsuario" type="button">+ Nueva cuenta</button>'+
     '</div>';
-
-  if(!lista.length){
-    return h + '<div class="card"><div class="vacio">No hay usuarios registrados. Pulsa «+ Nueva cuenta» para agregar uno.</div></div>';
-  }
-
-  h += '<div class="tw"><table><thead><tr>'+
-    '<th>Usuario</th><th>Nombre y Apellidos</th><th>Rol</th><th>Sede</th><th>Estado</th><th style="text-align:right">Acciones</th>'+
-    '</tr></thead><tbody>';
-
-  lista.forEach(function(u){
-    var rolBadge = u.rol === "ADMIN" ? '<span class="badge b-admin">Administrador</span>' :
-                   u.rol === "COCINA" ? '<span class="badge b-cocina">Cocina</span>' :
-                   '<span class="badge b-mozo">Mozo</span>';
-    var sedeNom = u.multi ? "Multisede" : (Number(u.sede) === 2 ? "Fernandini" : "Sáenz Peña");
-    var estadoBadge = u.activo !== false ? '<span class="badge b-listo">Activo</span>' : '<span class="badge b-inactivo">Inactivo</span>';
-
-    h += '<tr>'+
-      '<td><b>'+esc(u.user)+'</b></td>'+
-      '<td>'+esc(u.nombre || u.nombres || u.user)+(u.apellidos ? ' ' + esc(u.apellidos) : '')+'</td>'+
-      '<td>'+rolBadge+'</td>'+
-      '<td>'+esc(sedeNom)+'</td>'+
-      '<td>'+estadoBadge+'</td>'+
-      '<td style="text-align:right; white-space:nowrap">'+
-        '<button class="btn o sm" type="button" data-edit-user="'+u.id+'" style="margin-right:6px">Editar</button>'+
-        '<button class="btn o sm" type="button" data-pass-user="'+u.id+'" style="margin-right:6px">Clave</button>'+
-        (u.activo !== false ?
-          '<button class="btn o sm" type="button" data-toggle-user="'+u.id+'" style="margin-right:6px; color:var(--ambar)">Pausar</button>' :
-          '<button class="btn g sm" type="button" data-toggle-user="'+u.id+'" style="margin-right:6px">Activar</button>')+
-        '<button class="btn o sm" type="button" data-del-user="'+u.id+'" style="color:var(--rojo)">Eliminar</button>'+
-      '</td>'+
-      '</tr>';
-  });
-
-  h += '</tbody></table></div>';
+  var bloqueadas = lista.filter(function(u){ return u.estadoCuenta==="BLOQUEADA"; }).length;
+  if(bloqueadas) h += '<div class="aviso rojo">'+bloqueadas+' cuenta(s) bloqueada(s). Con «Restablecer acceso» se desbloquean y la persona elige una contraseña nueva.</div>';
+  if(!lista.length) return h + '<div class="card"><div class="vacio">Todavía no hay cuentas de personal. Pulsa «+ Nueva cuenta».</div></div>';
+  h += tablaCuentas(lista);
+  h += '<p class="muted mini mt">Las cuentas de administrador las gestiona el superadministrador.</p>';
   return h;
 }
 
@@ -2337,7 +2517,7 @@ function modalComprobante(cpId){
   t += '<div class="fin">Comprobante interno · no válido ante SUNAT<br>¡Gracias por su visita!</div></div>';
   abrirModal("Comprobante", t,
     '<button class="btn o" type="button" id="cpX">Cerrar</button>'+
-    '<button class="btn" type="button" onclick="window.print()">Imprimir</button>');
+    '<button class="btn" type="button" data-imprimir="1">Imprimir</button>');
   el("cpX").addEventListener("click", cerrarModal);
 }
 
@@ -2511,196 +2691,381 @@ function modalPrecioProd(pid){
   });
 }
 
-function modalUsuario(id){
-  var u = id ? (S.usuarios || []).filter(function(x){ return Number(x.id) === Number(id); })[0] : null;
-  var esNuevo = !u;
+function listaCuentasUI(){ return esSuper() ? ((SP && SP.cuentas) || []) : (S.usuarios || []); }
+function cuentaUI(id){ return listaCuentasUI().filter(function(x){ return Number(x.id) === Number(id); })[0]; }
+function rolesCreables(){
+  return esSuper()
+    ? [["ADMIN","Administrador (caja, carta, reportes, personal)"],["SUPERADMIN","Superadministrador (plataforma)"]]
+    : [["MOZO","Mozo (toma de pedidos y salón)"],["COCINA","Cocina (pantalla de pedidos / parrilla)"]];
+}
+async function refrescar(){ API._ultimoHash = ""; await API.sincronizar(true); render(); }
 
-  var cuerpo = '<form id="fUsuario" style="display:flex; flex-direction:column; gap:14px">'+
-    '<div class="f-row"><label>Nombre de usuario (login)</label>'+
-    '<input id="uUser" value="'+(u ? esc(u.user) : '')+'" placeholder="Ej. mozo_luis" '+(esNuevo ? '' : 'readonly style="background:var(--crema-2)"')+' required autocomplete="off">'+
-    '</div>'+
-    '<div class="f-row"><label>Nombres</label>'+
-    '<input id="uNombres" value="'+(u ? esc(u.nombres || u.nombre) : '')+'" placeholder="Ej. Luis" required>'+
-    '</div>'+
-    '<div class="f-row"><label>Apellidos</label>'+
-    '<input id="uApellidos" value="'+(u ? esc(u.apellidos || '') : '')+'" placeholder="Ej. Quispe">'+
-    '</div>'+
-    '<div class="f-row"><label>Rol en el sistema</label>'+
-    '<select id="uRol">'+
-      '<option value="MOZO" '+(u && u.rol==="MOZO" ? 'selected' : '')+'>Mozo (Toma de pedidos y salón)</option>'+
-      '<option value="COCINA" '+(u && u.rol==="COCINA" ? 'selected' : '')+'>Cocina (Pantalla de pedidos / parrilla)</option>'+
-      '<option value="ADMIN" '+(u && u.rol==="ADMIN" ? 'selected' : '')+'>Administrador (Caja, precios, reportes, usuarios)</option>'+
+function modalUsuario(id){
+  var u = id ? cuentaUI(id) : null;
+  var esNuevo = !u;
+  var roles = rolesCreables();
+  if(u && !roles.some(function(r){ return r[0]===u.rol; })) roles = roles.concat([[u.rol, u.rol]]);
+  var sedes = SEDES.map(function(s){ return '<option value="'+s.id+'" '+(u && Number(u.sede)===s.id ? 'selected' : '')+'>'+esc(s.nombre)+' · '+esc(s.dir)+'</option>'; }).join("");
+  var esPropio = u && V.user && Number(u.id) === Number(V.user.id);
+
+  var cuerpo = '<form id="fUsuario" novalidate>'+
+    '<div class="f-row"><label for="uUser">Usuario (para iniciar sesión)</label>'+
+    '<input id="uUser" value="'+(u ? esc(u.user) : '')+'" placeholder="Ej. luis.quispe" '+(esNuevo ? '' : 'readonly class="ro"')+' required autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32">'+
+    (esNuevo ? '<div class="muted mini">3 a 32 caracteres: minúsculas, números, punto, guion o guion bajo.</div>' : '')+'</div>'+
+    '<div class="f-row"><label for="uNombres">Nombres</label><input id="uNombres" value="'+(u ? esc(u.nombres || u.nombre) : '')+'" required maxlength="60"></div>'+
+    '<div class="f-row"><label for="uApellidos">Apellidos</label><input id="uApellidos" value="'+(u ? esc(u.apellidos || '') : '')+'" maxlength="60"></div>'+
+    '<div class="f-row"><label for="uRol">Rol</label><select id="uRol" '+(esPropio ? 'disabled' : '')+'>'+
+      roles.map(function(r){ return '<option value="'+r[0]+'" '+(u && u.rol===r[0] ? 'selected' : '')+'>'+esc(r[1])+'</option>'; }).join("")+
     '</select></div>'+
-    '<div class="f-row"><label>Sede asignada</label>'+
-    '<select id="uSede">'+
-      '<option value="1" '+(u && Number(u.sede)===1 ? 'selected' : '')+'>Sede 1 · Av. Sáenz Peña 1480</option>'+
-      '<option value="2" '+(u && Number(u.sede)===2 ? 'selected' : '')+'>Sede 2 · Av. Fernandini</option>'+
-    '</select></div>'+
-    (esNuevo ?
-      '<div class="f-row"><label>Contraseña de acceso</label>'+
-      '<input id="uPass" type="password" placeholder="Mínimo 4 caracteres" required autocomplete="new-password"></div>' :
-      '<div class="f-row"><label>Contraseña (opcional, dejar en blanco para no cambiar)</label>'+
-      '<input id="uPass" type="password" placeholder="Nueva contraseña (opcional)" autocomplete="new-password"></div>'
-    )+
-    '<div class="f-row" style="flex-direction:row; align-items:center; gap:8px">'+
-      '<input type="checkbox" id="uActivo" '+(esNuevo || u.activo !== false ? 'checked' : '')+' style="width:auto; height:auto; cursor:pointer">'+
-      '<label for="uActivo" style="cursor:pointer; margin:0">Cuenta activa (puede iniciar sesión)</label>'+
-    '</div>'+
-    '<div class="err" id="errUser" style="color:var(--rojo); font-size:13px"></div>'+
+    '<div class="f-row"><label for="uSede">Sede</label><select id="uSede">'+sedes+'</select></div>'+
+    (esNuevo ? '<div class="aviso verde">No escribas ninguna contraseña. Al crear la cuenta verás un <b>código de un solo uso</b> para entregárselo a la persona.</div>' : '')+
+    '<div class="err" id="errUser" role="alert"></div>'+
     '<div class="split mt" style="justify-content:flex-end">'+
       '<button class="btn o" type="button" id="btnCancUser">Cancelar</button>'+
       '<button class="btn" type="submit">'+(esNuevo ? 'Crear cuenta' : 'Guardar cambios')+'</button>'+
-    '</div>'+
-    '</form>';
+    '</div></form>';
 
-  abrirModal(esNuevo ? "Nueva cuenta de usuario" : "Editar usuario: " + u.user, cuerpo, "", true);
-
+  abrirModal(esNuevo ? "Nueva cuenta" : "Editar cuenta: " + u.user, cuerpo, "", true);
   el("btnCancUser").addEventListener("click", cerrarModal);
   el("fUsuario").addEventListener("submit", async function(e){
     e.preventDefault();
-    var errEl = el("errUser");
-    errEl.textContent = "";
-
-    var userVal = el("uUser").value.trim().toLowerCase();
-    var nomVal = el("uNombres").value.trim();
-    var apeVal = el("uApellidos").value.trim();
-    var rolVal = el("uRol").value;
-    var sedeVal = parseInt(el("uSede").value, 10);
-    var passVal = el("uPass").value;
-    var actVal = el("uActivo").checked;
-
-    if (!userVal) { errEl.textContent = "El usuario es obligatorio."; return; }
-    if (!nomVal) { errEl.textContent = "El nombre es obligatorio."; return; }
-    if (esNuevo && (!passVal || passVal.length < 4)) {
-      errEl.textContent = "La contraseña debe tener al menos 4 caracteres.";
-      return;
-    }
-
-    try {
-      var res = await API.guardarUsuario({
-        id: u ? u.id : null,
-        user: userVal,
-        nombres: nomVal,
-        apellidos: apeVal,
-        rol: rolVal,
-        sede: sedeVal,
-        password: passVal || null,
-        activo: actVal,
-        adminUser: V.user ? (V.user.nombre || V.user.user) : "Administrador"
-      });
-
-      if (res && res.error) {
-        errEl.textContent = res.error;
-        return;
-      }
-
-      toast(esNuevo ? "Usuario creado" : "Usuario actualizado", userVal + " (" + rolVal + ")");
+    var errEl = el("errUser"); errEl.textContent = "";
+    var datos = {
+      id: u ? u.id : null,
+      user: el("uUser").value.trim().toLowerCase(),
+      nombres: el("uNombres").value.trim(),
+      apellidos: el("uApellidos").value.trim(),
+      rol: el("uRol").value,
+      sede: parseInt(el("uSede").value, 10)
+    };
+    if (!/^[a-z0-9_.-]{3,32}$/.test(datos.user)) { errEl.textContent = "Revisa el usuario: 3 a 32 caracteres, minúsculas, números, punto o guion."; return; }
+    if (!datos.nombres) { errEl.textContent = "El nombre es obligatorio."; return; }
+    if (esPropio) delete datos.rol;
+    var btn = e.target.querySelector("button[type=submit]"); btn.disabled = true;
+    var res = await API.guardarUsuario(datos);
+    btn.disabled = false;
+    if (!res || !res.ok) { errEl.textContent = API.ultimoError || "No se pudo guardar."; return; }
+    if (esNuevo && res.codigo) {
+      modalCodigo(res.user, res.codigo, res.expira, "ACTIVACION");
+    } else {
+      toast("Cuenta actualizada", datos.user);
       cerrarModal();
-      await API.sincronizar(true);
-      render();
-    } catch (err) {
-      errEl.textContent = err.message || "Error al procesar usuario.";
     }
+    refrescar();
   });
 }
 
-function modalPassword(id){
-  var u = (S.usuarios || []).filter(function(x){ return Number(x.id) === Number(id); })[0];
+/* Muestra el código UNA sola vez. Después solo existe su hash en la base de datos. */
+function modalCodigo(u, codigo, expira, tipo){
+  var cuerpo = '<p>'+(tipo==="ACTIVACION" ? 'Cuenta creada para' : 'Acceso restablecido para')+' <b>'+esc(u.nombre || u.user)+'</b> · usuario <b>'+esc(u.user)+'</b>.</p>'+
+    '<div class="codigo-box" aria-label="Código de un solo uso"><span id="codTxt">'+esc(codigo)+'</span></div>'+
+    '<button class="btn o sm" type="button" id="btnCopiarCod" style="width:100%">Copiar código</button>'+
+    '<ul class="pasos-olvido mt">'+
+      '<li>Entrégaselo <b>en persona</b> o por un canal privado.</li>'+
+      '<li>La persona entra a <b>sistema.html → «Tengo un código de activación»</b>, escribe su usuario, el código y elige su contraseña.</li>'+
+      '<li>Sirve <b>una sola vez</b> y vence el <b>'+fechaHora(expira)+'</b>. Admite 5 intentos.</li>'+
+    '</ul>'+
+    '<div class="aviso">Esta es la única vez que verás el código. Si se pierde, genera uno nuevo con «Restablecer acceso».</div>';
+  abrirModal(tipo==="ACTIVACION" ? "Código de activación" : "Código para restablecer", cuerpo, '<button class="btn" type="button" id="btnCodListo">Ya lo entregué</button>');
+  el("btnCodListo").addEventListener("click", cerrarModal);
+  el("btnCopiarCod").addEventListener("click", function(){
+    var b = el("btnCopiarCod");
+    if(navigator.clipboard) navigator.clipboard.writeText(codigo).then(function(){ b.textContent = "Copiado ✓"; }, function(){ b.textContent = "Cópialo a mano"; });
+  });
+}
+
+async function restablecerUsuario(id){
+  var u = cuentaUI(id);
   if (!u) return;
-
-  var cuerpo = '<form id="fPass" style="display:flex; flex-direction:column; gap:14px">'+
-    '<p class="sub">Ingresa una nueva contraseña para la cuenta de <b>'+esc(u.user)+'</b> ('+esc(u.nombre || u.nombres)+').</p>'+
-    '<div class="f-row"><label>Nueva contraseña</label>'+
-    '<input id="pNueva" type="password" placeholder="Mínimo 4 caracteres" required autocomplete="new-password"></div>'+
-    '<div class="f-row"><label>Confirmar contraseña</label>'+
-    '<input id="pConf" type="password" placeholder="Repite la contraseña" required autocomplete="new-password"></div>'+
-    '<div class="err" id="errPass" style="color:var(--rojo); font-size:13px"></div>'+
-    '<div class="split mt" style="justify-content:flex-end">'+
-      '<button class="btn o" type="button" id="btnCancPass">Cancelar</button>'+
-      '<button class="btn" type="submit">Actualizar contraseña</button>'+
-    '</div>'+
-    '</form>';
-
-  abrirModal("Cambiar contraseña: " + u.user, cuerpo);
-
-  el("btnCancPass").addEventListener("click", cerrarModal);
-  el("fPass").addEventListener("submit", async function(e){
-    e.preventDefault();
-    var errEl = el("errPass");
-    errEl.textContent = "";
-
-    var p1 = el("pNueva").value;
-    var p2 = el("pConf").value;
-
-    if (!p1 || p1.length < 4) { errEl.textContent = "La contraseña debe tener al menos 4 caracteres."; return; }
-    if (p1 !== p2) { errEl.textContent = "Las contraseñas no coinciden."; return; }
-
-    try {
-      var res = await API.cambiarPassword(u.id, p1, V.user ? (V.user.nombre || V.user.user) : "Administrador");
-      if (res && res.error) {
-        errEl.textContent = res.error;
-        return;
-      }
-      toast("Contraseña actualizada", "Para el usuario " + u.user);
-      cerrarModal();
-      await API.sincronizar(true);
-      render();
-    } catch (err) {
-      errEl.textContent = err.message || "Error al cambiar contraseña.";
-    }
+  var pendiente = u.estadoCuenta==="PENDIENTE" || u.estadoCuenta==="CODIGO_VENCIDO";
+  var cuerpo = pendiente
+    ? '<p>Se generará un código nuevo para <b>'+esc(u.user)+'</b>. El código anterior deja de servir.</p>'
+    : '<p>Se hará esto con la cuenta de <b>'+esc(u.user)+'</b> ('+esc(u.nombre || u.nombres)+'):</p>'+
+      '<ul class="pasos-olvido"><li>Su contraseña actual <b>deja de funcionar</b>.</li><li>Se cierran sus sesiones abiertas en todas las tablets.</li>'+
+      '<li>Si estaba bloqueada, se desbloquea.</li><li>Recibirás un código de un solo uso para entregárselo.</li></ul>';
+  abrirModal(pendiente ? "Nuevo código" : "Restablecer acceso", cuerpo,
+    '<button class="btn o" type="button" id="btnNoRest">Cancelar</button><button class="btn" type="button" id="btnSiRest">'+(pendiente ? "Generar código" : "Restablecer")+'</button>');
+  el("btnNoRest").addEventListener("click", cerrarModal);
+  el("btnSiRest").addEventListener("click", async function(){
+    this.disabled = true;
+    var r = await API.restablecerAcceso(u.id);
+    if (!r || !r.ok) { cerrarModal(); toast("No se pudo", API.ultimoError || "Revisa la conexión", true); return; }
+    modalCodigo(u, r.codigo, r.expira, r.tipo);
+    refrescar();
   });
 }
 
 async function toggleUsuario(id){
-  var u = (S.usuarios || []).filter(function(x){ return Number(x.id) === Number(id); })[0];
+  var u = cuentaUI(id);
   if (!u) return;
-
-  var nuevoEstado = !u.activo;
-  var accionTxt = nuevoEstado ? "reactivar" : "pausar (desactivar)";
-  if (!confirm("¿Deseas " + accionTxt + " el acceso de " + u.user + " (" + (u.nombre || u.nombres) + ")?")) return;
-
-  try {
-    await API.guardarUsuario({
-      id: u.id,
-      user: u.user,
-      nombres: u.nombres || u.nombre,
-      apellidos: u.apellidos,
-      rol: u.rol,
-      sede: u.sede,
-      activo: nuevoEstado,
-      adminUser: V.user ? (V.user.nombre || V.user.user) : "Administrador"
-    });
-    toast(nuevoEstado ? "Usuario reactivado" : "Usuario pausado", u.user);
-    await API.sincronizar(true);
-    render();
-  } catch (e) {
-    toast("Error", e.message, true);
-  }
+  var activar = u.activo === false;
+  var msg = activar ? "¿Reactivar la cuenta de " + u.user + "?"
+                    : "¿Desactivar la cuenta de " + u.user + "?\n\nNo podrá iniciar sesión y se cerrarán sus sesiones abiertas. Su historial (pedidos, ventas, auditoría) se conserva.";
+  if (!confirm(msg)) return;
+  var r = await API.guardarUsuario({ id: u.id, activo: activar });
+  if (!r || !r.ok) { toast("No se pudo", API.ultimoError || "Revisa la conexión", true); return; }
+  toast(activar ? "Cuenta reactivada" : "Cuenta desactivada", u.user);
+  refrescar();
 }
 
-async function borrarUsuario(id){
-  var u = (S.usuarios || []).filter(function(x){ return Number(x.id) === Number(id); })[0];
-  if (!u) return;
-  if (!confirm("¿Seguro que deseas eliminar la cuenta de " + u.user + " (" + (u.nombre || u.nombres) + ")?\n\nSi posee comandas o ventas en el historial, será desactivado para proteger los registros contables.")) return;
+/* ── Mi contraseña (cualquier rol): sabiendo la actual ── */
+function modalMiPassword(){
+  var cuerpo = '<form id="fMiClave" novalidate>'+
+    '<input type="text" autocomplete="username" value="'+esc(V.user.user)+'" hidden>'+
+    '<div class="f-row"><label for="mActual">Contraseña actual</label><input id="mActual" type="password" autocomplete="current-password" required></div>'+
+    '<div class="f-row"><label for="cP1">Contraseña nueva</label><input id="cP1" type="password" autocomplete="new-password" required></div>'+
+    '<div class="f-row"><label for="cP2">Repite la nueva</label><input id="cP2" type="password" autocomplete="new-password" required></div>'+
+    reglasClave()+
+    '<p class="muted mini">Al cambiarla se cierran tus sesiones en otros dispositivos.</p>'+
+    '<div class="err" id="errMi" role="alert"></div>'+
+    '<div class="split mt" style="justify-content:flex-end"><button class="btn o" type="button" id="btnCancMi">Cancelar</button><button class="btn" type="submit">Cambiar contraseña</button></div>'+
+    '</form>';
+  abrirModal("Mi contraseña", cuerpo);
+  el("btnCancMi").addEventListener("click", cerrarModal);
+  var rev = function(){ return revisarReglas(V.user.user, el("cP1").value, el("cP2").value); };
+  ["cP1","cP2"].forEach(function(id){ el(id).addEventListener("input", rev); });
+  el("fMiClave").addEventListener("submit", async function(e){
+    e.preventDefault();
+    if(!el("mActual").value){ el("errMi").textContent = "Escribe tu contraseña actual."; return; }
+    if(!rev()){ el("errMi").textContent = "La contraseña nueva aún no cumple todas las reglas."; return; }
+    var btn = e.target.querySelector("button[type=submit]"); btn.disabled = true;
+    var r = await API.cambiarMiPassword(el("mActual").value, el("cP1").value);
+    btn.disabled = false;
+    if(r && r.ok){ cerrarModal(); toast("Contraseña cambiada", "Tus otras sesiones se cerraron."); return; }
+    el("errMi").textContent = API.ultimoError || "No se pudo cambiar la contraseña.";
+  });
+}
 
-  try {
-    var res = await API.eliminarUsuario(u.id, V.user ? (V.user.nombre || V.user.user) : "Administrador");
-    if (res && res.accion === "DESACTIVADO") {
-      toast("Cuenta desactivada", u.user + " no puede iniciar sesión (posee historial contable)");
-    } else {
-      toast("Cuenta eliminada", u.user + " ha sido eliminado permanentemente");
-    }
-    await API.sincronizar(true);
-    render();
-  } catch (e) {
-    toast("Error al eliminar", e.message, true);
-  }
+/* ── Tema y sedes que vienen del servidor ── */
+function esSuper(){ return !!(V.user && V.user.rol === "SUPERADMIN"); }
+function mezclar(hex, con, t){
+  var a = [1,3,5].map(function(i){ return parseInt(hex.slice(i,i+2),16); });
+  var b = [1,3,5].map(function(i){ return parseInt(con.slice(i,i+2),16); });
+  return "#" + a.map(function(x,i){ return Math.round(x + (b[i]-x)*t).toString(16).padStart(2,"0"); }).join("");
+}
+function aplicarTema(t){
+  if(!t || !/^#[0-9a-f]{6}$/i.test(t.primario||"")) return;
+  var r = document.documentElement.style;
+  r.setProperty("--ladrillo", t.primario);
+  r.setProperty("--ladrillo-2", mezclar(t.primario, "#FFFFFF", 0.14));
+  r.setProperty("--fuego", t.acento);
+  r.setProperty("--crema", t.fondo);
+  r.setProperty("--crema-2", mezclar(t.fondo, "#FFFFFF", 0.55));
+  r.setProperty("--crema-3", mezclar(t.fondo, "#000000", 0.06));
+  r.setProperty("--linea", mezclar(t.fondo, "#000000", 0.1));
+  r.setProperty("--linea-2", mezclar(t.fondo, "#000000", 0.18));
+  try{ localStorage.setItem(TEMA_KEY, JSON.stringify(t)); }catch(e){}
+}
+function actualizarSedes(lista){
+  (lista || []).forEach(function(s){
+    var local = SEDES.filter(function(x){ return x.id === Number(s.id); })[0];
+    if(local){ local.nombre = s.nombre; local.dir = s.dir; local.telefono = s.telefono; local.apertura = s.apertura; local.cierre = s.cierre; }
+  });
+}
+
+/* ══════════════════ PANEL DEL SUPERADMINISTRADOR ══════════════════
+   Configura la plataforma: cuentas de administración, sedes, colores, política de seguridad,
+   sesiones y auditoría de seguridad. No ve mesas, caja ni ventas: eso es del administrador. */
+var PRESETS_TEMA = [
+  {n:"Cecis clásico", primario:"#96301C", acento:"#D9782B", fondo:"#F6EBD8"},
+  {n:"Carbón",        primario:"#2A1B11", acento:"#C2410C", fondo:"#F3EEE7"},
+  {n:"Chalaco",       primario:"#1F4E79", acento:"#C8102E", fondo:"#EEF3F8"},
+  {n:"Olivo",         primario:"#3F5B2A", acento:"#B7791F", fondo:"#F2F0E4"},
+  {n:"Vino",          primario:"#6D1A36", acento:"#C2884B", fondo:"#F7EEF0"}
+];
+function vSuper(){
+  var tabs = [["inicio","Inicio"],["admins","Administradores"],["sedes","Sedes"],["tema","Apariencia"],["seg","Seguridad"],["ses","Sesiones"],["saud","Auditoría"]];
+  if(!tabs.some(function(t){ return t[0]===V.tab; })) V.tab = "inicio";
+  var u = V.user;
+  var h = '<div class="top">'+
+    '<div class="marca"><img src="'+LOGO+'" alt=""><div><b>Cecis · Plataforma</b><span>'+esc(u.nombre)+' · Superadministrador</span></div></div>'+
+    '<span class="sp"></span>'+
+    '<button class="btn o sm" id="btnMiClave" type="button">Mi contraseña</button>'+
+    '<button class="btn o sm" id="btnSalir" type="button">Salir</button></div>';
+  h += '<div class="tabs">'+tabs.map(function(t){ return '<button type="button" data-tab="'+t[0]+'" aria-pressed="'+(V.tab===t[0])+'">'+t[1]+'</button>'; }).join("")+'</div><div class="pg">';
+  if(!SP) return h + '<div class="card"><div class="vacio">Cargando…</div></div></div>';
+  if(V.tab==="inicio") h += superInicio();
+  else if(V.tab==="admins") h += superAdmins();
+  else if(V.tab==="sedes") h += superSedes();
+  else if(V.tab==="tema") h += superTema();
+  else if(V.tab==="seg") h += superSeguridad();
+  else if(V.tab==="ses") h += superSesiones();
+  else h += superAuditoria();
+  return h + '</div>';
+}
+function cuenta(r, e){ var x = (SP.resumen || {})[r]; return x ? (e ? x[e] : x.total) : 0; }
+function superInicio(){
+  var sis = SP.sistema;
+  var adminsActivos = SP.cuentas.filter(function(c){ return c.rol==="ADMIN" && c.estadoCuenta==="ACTIVA"; }).length;
+  var bloqueadas = ["ADMIN","MOZO","COCINA","CAJA"].reduce(function(s,r){ return s + cuenta(r,"BLOQUEADA"); }, 0);
+  var h = '<h2 class="tit">Plataforma</h2><p class="sub">Configuración general del sistema. La operación diaria (mesas, caja, ventas, carta y personal) la maneja el administrador.</p>';
+  if(!SP.cuentas.some(function(c){ return c.rol==="ADMIN"; })) h += '<div class="aviso">Todavía no hay administradores. Empieza creando uno en <b>Administradores</b>.</div>';
+  else if(!adminsActivos) h += '<div class="aviso">Ningún administrador ha activado su cuenta todavía.</div>';
+  if(bloqueadas) h += '<div class="aviso rojo">'+bloqueadas+' cuenta(s) bloqueada(s). Las de administrador se desbloquean desde <b>Administradores</b>; las de mozos y cocina, desde el panel del administrador.</div>';
+  if(!sis.postgres) h += '<div class="aviso rojo">El sistema corre en <b>modo local</b>: los datos viven en memoria y se pierden al reiniciar. Configura <b>DATABASE_URL</b> antes de usarlo en el local.</div>';
+  h += '<div class="g g-kpi">'+
+    kpi(sis.postgres ? "PostgreSQL" : "Memoria", "Base de datos", !sis.postgres)+
+    kpi(esc(sis.entorno), "Entorno")+
+    kpi(cuenta("ADMIN","ACTIVA")+" / "+cuenta("ADMIN"), "Administradores activos")+
+    kpi(cuenta("MOZO","ACTIVA")+cuenta("COCINA","ACTIVA"), "Personal activo")+
+    kpi(SP.sesiones.length, "Sesiones abiertas")+
+    kpi(fechaHora(sis.arranque), "En línea desde")+
+  '</div>';
+  var pasos = [
+    [SP.cuentas.some(function(c){ return c.rol==="ADMIN"; }), "Crear la cuenta del administrador", "admins"],
+    [adminsActivos > 0, "Que el administrador active su cuenta con el código", "admins"],
+    [SP.auditoria.some(function(a){ return a.accion==="Sede actualizada"; }), "Revisar los datos de las sedes", "sedes"],
+    [SP.auditoria.some(function(a){ return /Apariencia/.test(a.accion); }), "Elegir los colores de la plataforma (opcional)", "tema"],
+    [SP.auditoria.some(function(a){ return /Política de seguridad/.test(a.accion); }), "Revisar la política de seguridad", "seg"]
+  ];
+  h += '<div class="card mt"><div class="lbl" style="margin-bottom:8px">Primeros pasos</div><ol class="checklist">'+
+    pasos.map(function(p){ return '<li class="'+(p[0]?"hecho":"")+'"><button type="button" class="lnk" data-tab="'+p[2]+'">'+esc(p[1])+'</button></li>'; }).join("")+'</ol></div>';
+  h += '<div class="card mt"><div class="lbl" style="margin-bottom:8px">Cuentas por rol</div><div class="tw"><table><thead><tr><th>Rol</th><th>Total</th><th>Activas</th><th>Por activar</th><th>Bloqueadas</th><th>Inactivas</th></tr></thead><tbody>'+
+    ["SUPERADMIN","ADMIN","MOZO","COCINA"].map(function(r){
+      return '<tr><td>'+badgeRol(r)+'</td><td>'+cuenta(r)+'</td><td>'+cuenta(r,"ACTIVA")+'</td><td>'+(cuenta(r,"PENDIENTE")+cuenta(r,"CODIGO_VENCIDO"))+'</td><td>'+cuenta(r,"BLOQUEADA")+'</td><td>'+cuenta(r,"INACTIVA")+'</td></tr>';
+    }).join("")+'</tbody></table></div></div>';
+  return h;
+}
+function superAdmins(){
+  var h = '<div class="split" style="justify-content:space-between; align-items:flex-start; margin-bottom:16px">'+
+    '<div><h2 class="tit">Administradores</h2><p class="sub">Cuentas de administración y de superadministración. Cada cuenta nace sin contraseña: recibes un código de un solo uso para entregarlo y la persona elige la suya.</p></div>'+
+    '<button class="btn" id="btnNuevoUsuario" type="button">+ Nuevo administrador</button></div>';
+  if(!SP.cuentas.length) return h + '<div class="card"><div class="vacio">No hay cuentas.</div></div>';
+  return h + tablaCuentas(SP.cuentas);
+}
+function superSedes(){
+  var h = '<h2 class="tit">Sedes</h2><p class="sub">Nombre, dirección, teléfono y horario de cada local. Aparecen en la cabecera, en los comprobantes y en los reportes.</p><div class="g g-2">';
+  SP.sedes.forEach(function(s){
+    h += '<form class="card" data-sede-form="'+s.id+'" novalidate><div class="lbl" style="margin-bottom:10px">Sede '+s.id+'</div>'+
+      '<div class="f-row"><label>Nombre</label><input name="nombre" value="'+esc(s.nombre)+'" maxlength="60" required></div>'+
+      '<div class="f-row"><label>Dirección</label><input name="dir" value="'+esc(s.dir)+'" maxlength="160" required></div>'+
+      '<div class="f-row"><label>Teléfono / WhatsApp</label><input name="telefono" value="'+esc(s.telefono||"")+'" maxlength="20" inputmode="tel" placeholder="+51 9…"></div>'+
+      '<div class="split"><div class="f-row" style="flex:1"><label>Abre</label><input name="apertura" type="time" value="'+esc(s.apertura)+'" required></div>'+
+      '<div class="f-row" style="flex:1"><label>Cierra</label><input name="cierre" type="time" value="'+esc(s.cierre)+'" required></div></div>'+
+      '<div class="err" data-err></div><button class="btn sm" type="submit">Guardar sede</button></form>';
+  });
+  return h + '</div><p class="muted mini mt">Agregar una sede nueva requiere crear sus mesas, series de comprobantes y stock: se hará en una próxima versión.</p>';
+}
+function superTema(){
+  var t = V.temaBorrador || SP.tema;
+  var h = '<h2 class="tit">Apariencia</h2><p class="sub">Colores de la plataforma para todas las pantallas del personal. Se valida que el texto siga siendo legible (contraste WCAG AA).</p>';
+  h += '<div class="g g-2"><div class="card"><div class="lbl" style="margin-bottom:10px">Combinaciones listas</div><div class="presets">'+
+    PRESETS_TEMA.map(function(p, i){
+      return '<button type="button" class="preset" data-preset="'+i+'" title="'+esc(p.n)+'"><span style="background:'+p.primario+'"></span><span style="background:'+p.acento+'"></span><span style="background:'+p.fondo+'"></span><b>'+esc(p.n)+'</b></button>';
+    }).join("")+'</div>'+
+    '<div class="lbl" style="margin:16px 0 10px">Personalizado</div>'+
+    '<div class="split">'+
+      '<label class="color-in">Principal<input type="color" id="tPri" value="'+t.primario+'"></label>'+
+      '<label class="color-in">Acento<input type="color" id="tAcc" value="'+t.acento+'"></label>'+
+      '<label class="color-in">Fondo<input type="color" id="tFon" value="'+t.fondo+'"></label>'+
+    '</div><div class="err" id="errTema"></div>'+
+    '<div class="split mt"><button class="btn" type="button" id="btnGuardarTema">Guardar colores</button><button class="btn o" type="button" id="btnTemaOrig">Volver al original</button></div></div>'+
+    '<div class="card"><div class="lbl" style="margin-bottom:10px">Vista previa</div>'+
+      '<div class="preview" style="background:'+t.fondo+'">'+
+        '<div class="pv-top" style="border-color:'+mezclar(t.fondo,"#000000",.1)+'"><b>Cecis</b><span class="pv-tab" style="color:'+t.primario+'; border-color:'+t.primario+'">Hoy</span><span class="pv-tab">Caja</span></div>'+
+        '<div style="padding:14px"><div class="pv-card"><div class="lbl">Vendido hoy</div><b style="color:'+t.primario+'">S/ 1 284.00</b></div>'+
+        '<button type="button" class="btn sm" style="background:'+t.primario+'; border-color:'+t.primario+'">Cobrar</button> '+
+        '<span class="badge" style="color:'+t.acento+'; background:'+mezclar(t.acento,"#FFFFFF",.85)+'">En preparación</span></div>'+
+      '</div></div></div>';
+  return h;
+}
+function superSeguridad(){
+  var g = SP.seguridad;
+  var campo = function(k, etiqueta, ayuda, min, max){
+    return '<div class="f-row"><label for="s_'+k+'">'+etiqueta+'</label><input id="s_'+k+'" name="'+k+'" type="number" min="'+min+'" max="'+max+'" step="1" value="'+g[k]+'" required><div class="muted mini">'+ayuda+' ('+min+'–'+max+')</div></div>';
+  };
+  return '<h2 class="tit">Seguridad</h2><p class="sub">Política para todas las cuentas. Los cambios se aplican desde el siguiente inicio de sesión o código generado.</p>'+
+    '<form class="card" id="fSeg" novalidate style="max-width:560px">'+
+      campo("minLongitud", "Longitud mínima de contraseña", "OWASP recomienda 12 o más", 8, 32)+
+      campo("intentosMax", "Intentos fallidos antes de bloquear", "Cuenta los intentos seguidos", 3, 10)+
+      campo("bloqueoMin", "Minutos de bloqueo", "Tras ese tiempo se desbloquea sola", 5, 120)+
+      campo("sesionHoras", "Duración máxima de una sesión (horas)", "Luego hay que volver a entrar", 1, 24)+
+      campo("codigoHoras", "Vigencia del código de un solo uso (horas)", "Activación y restablecimiento", 1, 72)+
+      '<div class="err" id="errSeg"></div><button class="btn" type="submit">Guardar política</button>'+
+    '</form>'+
+    '<div class="card mt" style="max-width:560px"><div class="lbl" style="margin-bottom:8px">Siempre activo</div><ul class="pasos-olvido">'+
+      '<li>Contraseñas con Argon2id; los códigos de un solo uso también se guardan cifrados.</li>'+
+      '<li>Sesiones en cookie HttpOnly / SameSite=Strict, revocables desde «Sesiones».</li>'+
+      '<li>Límite de intentos por IP en el acceso y en el canje de códigos.</li>'+
+      '<li>Auditoría de solo agregar: la base de datos rechaza modificarla o borrarla.</li></ul></div>';
+}
+function dispositivo(ua){
+  ua = ua || "";
+  var so = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) ? "iOS" : /Windows/.test(ua) ? "Windows" : /Mac OS/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "—";
+  var nav = /Edg\//.test(ua) ? "Edge" : /Chrome\//.test(ua) ? "Chrome" : /Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : (ua ? "Otro" : "");
+  return nav ? nav + " · " + so : so;
+}
+function superSesiones(){
+  var h = '<h2 class="tit">Sesiones abiertas</h2><p class="sub">Quién tiene el sistema abierto ahora. Si una tablet se pierde o alguien dejó la sesión abierta, ciérrala aquí.</p>';
+  if(!SP.sesiones.length) return h + '<div class="card"><div class="vacio">No hay sesiones abiertas.</div></div>';
+  return h + '<div class="tw"><table><thead><tr><th>Usuario</th><th>Rol</th><th>Dispositivo</th><th>IP</th><th>Inició</th><th>Última actividad</th><th>Vence</th><th></th></tr></thead><tbody>'+
+    SP.sesiones.map(function(s){
+      return '<tr><td><b>'+esc(s.user)+'</b><div class="muted mini">'+esc(s.nombre)+'</div></td><td>'+badgeRol(s.rol)+'</td><td>'+esc(dispositivo(s.ua))+'</td><td class="muted">'+esc(s.ip||"—")+'</td>'+
+        '<td>'+fechaHora(s.creadaEn)+'</td><td>'+fechaHora(s.ultimoUso)+'</td><td class="muted">'+fechaHora(s.expira)+'</td>'+
+        '<td style="text-align:right"><button class="btn o sm" type="button" data-cerrar-ses="'+s.id+'" style="color:var(--rojo)">Cerrar</button></td></tr>';
+    }).join("")+'</tbody></table></div>';
+}
+function superAuditoria(){
+  var h = '<h2 class="tit">Auditoría de seguridad</h2><p class="sub">Inicios de sesión, bloqueos, códigos generados y canjeados, cambios de configuración. La operación (ventas, anulaciones) está en la auditoría del administrador.</p>';
+  if(!SP.auditoria.length) return h + '<div class="card"><div class="vacio">Sin eventos todavía.</div></div>';
+  return h + '<div class="tw"><table><thead><tr><th>Fecha</th><th>Tipo</th><th>Usuario</th><th>Acción</th><th>Detalle</th><th>IP</th></tr></thead><tbody>'+
+    SP.auditoria.map(function(a){
+      return '<tr><td>'+fechaHora(a.cuando)+'</td><td><span class="badge '+(a.categoria==="PLATAFORMA"?"b-prep":"b-pend")+'">'+esc(a.categoria==="PLATAFORMA"?"Plataforma":"Seguridad")+'</span></td>'+
+        '<td>'+esc(a.usuario)+'</td><td><b>'+esc(a.accion)+'</b></td><td>'+esc(a.detalle)+'</td><td class="muted">'+esc(a.ip||"")+'</td></tr>';
+    }).join("")+'</tbody></table></div>';
+}
+function enlazarSuper(){
+  document.querySelectorAll("[data-sede-form]").forEach(function(f){
+    f.addEventListener("submit", async function(e){
+      e.preventDefault();
+      var datos = {}; ["nombre","dir","telefono","apertura","cierre"].forEach(function(k){ datos[k] = f.elements[k].value.trim(); });
+      var btn = f.querySelector("button[type=submit]"); btn.disabled = true;
+      var r = await API.super("sedes/" + f.dataset.sedeForm, datos);
+      btn.disabled = false;
+      if(r && r.ok){ toast("Sede guardada", r.sede.nombre); refrescar(); }
+      else f.querySelector("[data-err]").textContent = API.ultimoError || "No se pudo guardar.";
+    });
+  });
+  var temaInputs = function(){ return { primario: el("tPri").value.toUpperCase(), acento: el("tAcc").value.toUpperCase(), fondo: el("tFon").value.toUpperCase() }; };
+  ["tPri","tAcc","tFon"].forEach(function(id){
+    var i = el(id); if(i) i.addEventListener("change", function(){ V.temaBorrador = temaInputs(); render(); });
+  });
+  document.querySelectorAll("[data-preset]").forEach(function(b){
+    b.addEventListener("click", function(){ var p = PRESETS_TEMA[+b.dataset.preset]; V.temaBorrador = {primario:p.primario, acento:p.acento, fondo:p.fondo}; render(); });
+  });
+  var gt = el("btnGuardarTema");
+  if(gt) gt.addEventListener("click", async function(){
+    gt.disabled = true;
+    var r = await API.super("tema", temaInputs());
+    gt.disabled = false;
+    if(r && r.ok){ V.temaBorrador = null; aplicarTema(r.tema); toast("Colores guardados", "Las tablets los verán al actualizarse."); refrescar(); }
+    else el("errTema").textContent = API.ultimoError || "No se pudo guardar.";
+  });
+  var to = el("btnTemaOrig");
+  if(to) to.addEventListener("click", function(){ V.temaBorrador = {primario:PRESETS_TEMA[0].primario, acento:PRESETS_TEMA[0].acento, fondo:PRESETS_TEMA[0].fondo}; render(); });
+  var fs = el("fSeg");
+  if(fs) fs.addEventListener("submit", async function(e){
+    e.preventDefault();
+    var datos = {}; ["minLongitud","intentosMax","bloqueoMin","sesionHoras","codigoHoras"].forEach(function(k){ datos[k] = parseInt(fs.elements[k].value, 10); });
+    var r = await API.super("seguridad", datos);
+    if(r && r.ok){ toast("Política guardada", "Se aplica desde ahora."); refrescar(); }
+    else el("errSeg").textContent = API.ultimoError || "No se pudo guardar.";
+  });
+  document.querySelectorAll("[data-cerrar-ses]").forEach(function(b){
+    b.addEventListener("click", async function(){
+      if(!confirm("¿Cerrar esta sesión? La persona tendrá que volver a iniciar sesión.")) return;
+      var r = await API.super("sesiones/" + b.dataset.cerrarSes + "/cerrar");
+      if(r && r.ok){ toast("Sesión cerrada", ""); refrescar(); }
+      else toast("No se pudo", API.ultimoError || "", true);
+    });
+  });
 }
 
 /* ══════════════════ EVENTOS ══════════════════ */
 function enlazar(){
   var app = el("app");
-  var s = el("btnSalir"); if(s) s.addEventListener("click", salir);
+  var s = el("btnSalir"); if(s) s.addEventListener("click", function(){ salir(); });
+  var mc = el("btnMiClave"); if(mc) mc.addEventListener("click", modalMiPassword);
   var sw = el("sedeSw");
   if(sw) sw.addEventListener("click", function(e){
     var b = e.target.closest("button"); if(!b) return;
@@ -2758,7 +3123,7 @@ function onClick(e){
     "[data-tab],[data-iniciar],[data-listo],[data-iniciar-grupo],[data-listo-grupo],[data-cerrar],[data-cerrar-grupo],[data-entregar],"+
     "[data-precios],[data-cobrar],[data-ver-comp],[data-precio-prod],[data-agotar],"+
     "[data-edit-prod],[data-borrar-prod],[data-restaurar],"+
-    "[data-edit-user],[data-pass-user],[data-toggle-user],[data-del-user],[data-cancelar],[data-notif],[data-aud-rango],[data-cola],"+
+    "[data-edit-user],[data-pass-user],[data-toggle-user],[data-cancelar],[data-notif],[data-aud-rango],[data-cola],"+
     "[data-caja],[data-ver-cierre],[data-ins-mov],[data-ins-edit],[data-receta]");
   if(!t) {
     if(e.target.id==="btnNuevoUsuario") return modalUsuario(null);
@@ -2776,9 +3141,8 @@ function onClick(e){
   if(d.insEdit!==undefined){ return modalInsumo(+d.insEdit); }
   if(d.receta!==undefined){ return modalReceta(+d.receta); }
   if(d.editUser!==undefined){ return modalUsuario(+d.editUser); }
-  if(d.passUser!==undefined){ return modalPassword(+d.passUser); }
+  if(d.passUser!==undefined){ return restablecerUsuario(+d.passUser); }
   if(d.toggleUser!==undefined){ return toggleUsuario(+d.toggleUser); }
-  if(d.delUser!==undefined){ return borrarUsuario(+d.delUser); }
 
   if(d.mesa!==undefined){
     // Entrar a ver una mesa NO la ocupa: se ocupa al enviar el primer pedido
@@ -2962,15 +3326,17 @@ if(dDemo){
 }
 
 S = nuevoEstado();
-// Si ya había una sesión en esta pestaña, se retoma (el servidor vuelve a validar el token)
-try{
-  var ses = JSON.parse(sessionStorage.getItem(SES_KEY) || "null");
-  if(ses && ses.token && ses.user){ API.token = ses.token; login(ses.user); }
-}catch(e){}
-render();
-if(API.token){
-  API.sincronizar(true).then(function(){ API.iniciarSSE(); });
-}
+document.addEventListener("click", function(e){ if(e.target.closest("[data-imprimir]")) window.print(); });
+try{ sessionStorage.removeItem(SES_KEY); }catch(e){}   // versiones anteriores guardaban aquí el token
+try{ var temaGuardado = JSON.parse(localStorage.getItem(TEMA_KEY) || "null"); if(temaGuardado) aplicarTema(temaGuardado); }catch(e){}
+// Al abrir la página: colores, ¿hace falta la configuración inicial? y ¿hay una sesión viva en la cookie?
+(async function arrancar(){
+  var pub = await API.req("/api/tema");
+  if(pub && pub.ok){ PUBLICO.configurar = !!pub.configurar; PUBLICO.minLongitud = pub.minLongitud || 10; aplicarTema(pub.tema); }
+  var ses = PUBLICO.configurar ? null : await API.sesionActual();
+  if(ses && ses.ok && ses.user){ login(ses.user); await API.sincronizar(true); API.iniciarSSE(); }
+  else render();
+})();
 // La cuenta regresiva de las mesas sin pedido se repinta cada 20 s en lo que ve el mozo
 // (sin interrumpir si hay una ventana abierta). Al llegar a 0 la mesa se ve libre.
 setInterval(function(){
@@ -2985,7 +3351,7 @@ function reintentarEnvios(){
 window.addEventListener("online", reintentarEnvios);
 setInterval(function(){ if(leerCola().length || API.offline) reintentarEnvios(); }, 10000);
 setInterval(function(){
-  if(V.user && (V.vista==="cocina"||V.vista==="salon"||V.vista==="admin"||V.vista==="mesa")){
+  if(V.user && (V.vista==="cocina"||V.vista==="salon"||V.vista==="admin"||V.vista==="mesa"||V.vista==="super")){
     API.sincronizar(false);
   }
 }, 15000);

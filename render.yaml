@@ -9,6 +9,10 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: SETUP_TOKEN
+        generateValue: true   # código de la configuración inicial (míralo en Environment)
       - key: DATABASE_URL
         fromDatabase:
           name: cecis-db

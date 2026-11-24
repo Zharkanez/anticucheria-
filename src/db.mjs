@@ -1,5 +1,7 @@
 import pg from "pg";
-import argon2 from "@node-rs/argon2";
+import { esProduccion } from "./seguridad.mjs";
+import { migrarSeguridad } from "./migraciones.mjs";
+import { autenticar, neutralizarClavesDemo, necesitaConfiguracion, prepararTokenSetup } from "./cuentas.mjs";
 
 const { Pool } = pg;
 
@@ -22,8 +24,13 @@ const HASHES = {
   mozo3: "$argon2id$v=19$m=19456,t=2,p=1$ktzael+el1cTlfCR4J/WIg$kjDjxLv+dVVkrl1BTU88cTCu1zpTzc9biKYuvLRwoxg",
   cocina2: "$argon2id$v=19$m=19456,t=2,p=1$KILiF3szTc5xyjjjpbRe0g$I9i5uMNcku0YqJYw6X8aIBgQoSK4yWVbmLXNogsaf7o",
   cecis: "$argon2id$v=19$m=19456,t=2,p=1$Ss6Lj/SU8NzHdpcsGEyn/A$vJahE4NexybvbHMrDX2y7iU67SeUv6Z4jSuKWOPNABI",
-  caja: "$argon2id$v=19$m=19456,t=2,p=1$Z4mPi7hfSuvWiF3jZT4amg$p3aP298qgYXfMwVtGGdSFkPfkAQsLfV98CFvyaKK3Lo"
+  caja: "$argon2id$v=19$m=19456,t=2,p=1$Z4mPi7hfSuvWiF3jZT4amg$p3aP298qgYXfMwVtGGdSFkPfkAQsLfV98CFvyaKK3Lo",
+  super: "$argon2id$v=19$m=19456,t=2,p=1$7Qv6lYAXV9wOp6JsU+ZKug$KJRkzId9IHWwF+SjNXUDs7ZEVyO+4xYEu7IVKvd3SP0"
 };
+
+/* ⚠ Usuarios de DEMOSTRACIÓN (clave = usuario). Solo existen en desarrollo y en el modo local.
+   En producción (NODE_ENV=production) no se siembran: la plataforma arranca vacía y pide
+   crear el primer superadministrador. */
 
 export const USUARIOS_BASE = [
   { id: 1, user: "admin",  nombre: "Cecilia", rol: "ADMIN",  sede: 1, multi: true,  clave: HASHES.admin },
@@ -33,7 +40,8 @@ export const USUARIOS_BASE = [
   { id: 5, user: "cocina1",nombre: "Parrilla",rol: "COCINA", sede: 1, multi: false, clave: HASHES.cocina1 },
   { id: 6, user: "caja",   nombre: "Caja",    rol: "ADMIN",  sede: 1, multi: true,  clave: HASHES.caja },
   { id: 7, user: "mozo3",  nombre: "Luis",    rol: "MOZO",   sede: 2, multi: false, clave: HASHES.mozo3 },
-  { id: 8, user: "cocina2",nombre: "Parrilla",rol: "COCINA", sede: 2, multi: false, clave: HASHES.cocina2 }
+  { id: 8, user: "cocina2",nombre: "Parrilla",rol: "COCINA", sede: 2, multi: false, clave: HASHES.cocina2 },
+  { id: 9, user: "super",  nombre: "José",    rol: "SUPERADMIN", sede: 1, multi: true, clave: HASHES.super }
 ];
 
 export const SEDES_BASE = [
@@ -299,20 +307,27 @@ export function estadoInicialCompleto() {
 export async function initDb() {
   const dbUrl = process.env.DATABASE_URL || process.env.PG_CONNECTION_STRING;
   if (!dbUrl && !process.env.PGHOST) {
+    if (esProduccion) {
+      // En producción jamás se arranca con datos en memoria y usuarios de demostración
+      throw new Error("NODE_ENV=production exige DATABASE_URL. El servidor no arranca sin base de datos.");
+    }
     console.log("ℹ [PostgreSQL] No se detectó DATABASE_URL. Iniciando en modo local reactivo.");
     const init = estadoInicialCompleto();
     memState = init.state;
     memState._seq = init.seq;
     isPostgres = false;
+    await despuesDeArrancar();
     return false;
   }
 
   try {
-    const isCloud = dbUrl && (dbUrl.includes("railway.app") || dbUrl.includes("render.com") || dbUrl.includes("neon.tech") || dbUrl.includes("supabase.co") || dbUrl.includes("sslmode=require"));
-    pool = new Pool({
-      connectionString: dbUrl,
-      ssl: isCloud ? { rejectUnauthorized: false } : false
-    });
+    const isCloud = dbUrl && (dbUrl.includes("railway.app") || dbUrl.includes("rlwy.net") || dbUrl.includes("render.com") || dbUrl.includes("neon.tech") || dbUrl.includes("supabase.co") || dbUrl.includes("sslmode=require"));
+    // TLS: con DB_SSL_CA (certificado de la base en PEM) se verifica el servidor de verdad.
+    // Sin él se cifra igual, pero sin validar el certificado (los Postgres administrados usan certificados propios).
+    let ssl = false;
+    if (process.env.DB_SSL_CA) ssl = { ca: process.env.DB_SSL_CA.replace(/\\n/g, "\n"), rejectUnauthorized: true };
+    else if (isCloud) ssl = { rejectUnauthorized: false };
+    pool = new Pool({ connectionString: dbUrl, ssl, max: 10, idleTimeoutMillis: 30000, statement_timeout: 15000 });
 
     const client = await pool.connect();
     console.log("✓ [PostgreSQL] Conexión establecida exitosamente.");
@@ -513,20 +528,22 @@ export async function initDb() {
         { id: 1, codigo: "ADMIN", nombre: "Administrador" },
         { id: 2, codigo: "CAJA", nombre: "Caja" },
         { id: 3, codigo: "MOZO", nombre: "Mozo" },
-        { id: 4, codigo: "COCINA", nombre: "Cocina / Parrillero" }
+        { id: 4, codigo: "COCINA", nombre: "Cocina / Parrillero" },
+        { id: 5, codigo: "SUPERADMIN", nombre: "Superadministrador" }
       ]) {
         await client.query("INSERT INTO rol (id, codigo, nombre) VALUES ($1, $2, $3)", [r.id, r.codigo, r.nombre]);
       }
-      const claveAdminInicial = process.env.ADMIN_PASSWORD
-        ? await argon2.hash(process.env.ADMIN_PASSWORD)
-        : null;
-      for (const u of USUARIOS_BASE) {
-        const rolId = u.rol === "ADMIN" ? 1 : u.rol === "CAJA" ? 2 : u.rol === "MOZO" ? 3 : 4;
-        if (u.user === "admin" && claveAdminInicial) u.clave = claveAdminInicial;
-        await client.query(
-          "INSERT INTO usuario (id, sede_id, rol_id, nombres, apellidos, username, password_hash) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-          [u.id, u.sede, rolId, u.nombre, "Cecis", u.user, u.clave]
-        );
+      if (!esProduccion) {
+        // Solo en desarrollo: cuentas de demostración para probar cada rol
+        const ROL = { ADMIN: 1, CAJA: 2, MOZO: 3, COCINA: 4, SUPERADMIN: 5 };
+        for (const u of USUARIOS_BASE) {
+          await client.query(
+            "INSERT INTO usuario (id, sede_id, rol_id, nombres, apellidos, username, password_hash) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            [u.id, u.sede, ROL[u.rol], u.nombre, "Cecis", u.user, u.clave]
+          );
+        }
+      } else {
+        console.log("🔐 [PostgreSQL] Producción: no se crean usuarios de demostración.");
       }
       for (const m of generarMesas()) {
         await client.query("INSERT INTO mesa (id, sede_id, numero, capacidad, zona) VALUES ($1, $2, $3, $4, $5)", [m.id, m.sede, m.num, m.cap, m.zona]);
@@ -635,6 +652,9 @@ export async function initDb() {
       console.log("✓ [PostgreSQL] Insumos y recetas sembrados.");
     }
 
+    // Tercera versión: seguridad (superadmin, códigos de un solo uso, sesiones revocables, reglas en la BD)
+    await migrarSeguridad(client);
+
     // Asegurar que exista al menos un evento en la tabla de auditoría
     const checkAud = await client.query("SELECT COUNT(*) FROM auditoria");
     if (parseInt(checkAud.rows[0].count, 10) === 0) {
@@ -651,7 +671,7 @@ export async function initDb() {
         t text;
         seq text;
       BEGIN
-        FOR t IN SELECT unnest(ARRAY['sede','rol','usuario','categoria','producto','mesa','atencion','comanda','comanda_item','comprobante','auditoria','notificacion','jornada_caja','insumo','movimiento_insumo'])
+        FOR t IN SELECT unnest(ARRAY['sede','rol','usuario','categoria','producto','mesa','atencion','comanda','comanda_item','comprobante','auditoria','notificacion','jornada_caja','insumo','movimiento_insumo','sesion_usuario'])
         LOOP
           seq := pg_get_serial_sequence(t, 'id');
           IF seq IS NOT NULL THEN
@@ -663,9 +683,11 @@ export async function initDb() {
 
     client.release();
     isPostgres = true;
+    await despuesDeArrancar();
     return true;
   } catch (err) {
     console.error("⚠ [PostgreSQL] Error al conectar con la base de datos:", err.message);
+    if (esProduccion) throw err; // en producción no hay "modo respaldo": mejor no arrancar que arrancar con datos falsos
     console.log("ℹ Activando motor de respaldo en memoria para garantizar disponibilidad continua.");
     const init = estadoInicialCompleto();
     memState = init.state;
@@ -1138,6 +1160,7 @@ export async function getEstado(sedeFiltro = null) {
     };
   } catch (err) {
     console.error("Error en getEstado de Postgres:", err.message);
+    if (esProduccion) throw err;
     if (!memState) {
       const init = estadoInicialCompleto();
       memState = init.state;
@@ -1147,63 +1170,29 @@ export async function getEstado(sedeFiltro = null) {
   }
 }
 
-// Verificación de credenciales
+// Verificación de credenciales (la lógica completa vive en src/cuentas.mjs)
 export async function autenticarUsuario(username, password) {
-  if (!username || !password) return null;
-  const uLower = String(username).toLowerCase().trim();
+  const r = await autenticar(username, password);
+  return r.ok ? r.usuario : null;
+}
 
-  if (isPostgres) {
-    try {
-      const res = await pool.query(
-        `SELECT u.id, u.sede_id as sede, u.nombres as nombre, u.username as user, u.password_hash, r.codigo as rol
-         FROM usuario u
-         JOIN rol r ON r.id = u.rol_id
-         WHERE lower(u.username) = $1 AND u.activo = true`,
-        [uLower]
-      );
-      if (res.rows.length === 0) return null;
-      const user = res.rows[0];
-      let valid = false;
-      try {
-        valid = await argon2.verify(user.password_hash, password);
-      } catch (err) {
-        valid = false;
-      }
-      if (!valid) return null;
-      return {
-        id: Number(user.id),
-        user: user.user,
-        nombre: user.nombre,
-        rol: user.rol,
-        sede: Number(user.sede),
-        multi: user.rol === "ADMIN" || user.rol === "CAJA"
-      };
-    } catch (e) {
-      // Con PostgreSQL activo nunca se cae a los usuarios de prueba en memoria
-      console.error("Fallo autenticación Postgres:", e.message);
-      return null;
+/** Tareas de seguridad al arrancar: bloquear claves de demostración y preparar la configuración inicial. */
+async function despuesDeArrancar() {
+  if (esProduccion) {
+    const bloqueadas = await neutralizarClavesDemo();
+    if (bloqueadas.length) {
+      console.warn(`🔐 Cuentas con clave de demostración bloqueadas: ${bloqueadas.join(", ")}. Restablece su acceso desde el panel.`);
     }
   }
-
-  // Modo local (sin DATABASE_URL)
-  const listaU = (memState && memState.usuarios) ? memState.usuarios : USUARIOS_BASE;
-  const u = listaU.find(x => x.user.toLowerCase() === uLower && x.activo !== false);
-  if (!u) return null;
-  let valid = false;
-  try {
-    valid = await argon2.verify(u.clave, password);
-  } catch (err) {
-    valid = false;
+  if (await necesitaConfiguracion()) {
+    const { token, desdeEntorno } = prepararTokenSetup();
+    console.log("\n  ┌─ CONFIGURACIÓN INICIAL ─────────────────────────────────────────");
+    console.log("  │ No hay ningún superadministrador. Abre /sistema.html y créalo.");
+    console.log(desdeEntorno
+      ? "  │ Código de instalación: el valor de la variable SETUP_TOKEN."
+      : `  │ Código de instalación (válido hasta el próximo reinicio): ${token}`);
+    console.log("  └─────────────────────────────────────────────────────────────────\n");
   }
-  if (!valid) return null;
-  return {
-    id: Number(u.id),
-    user: u.user,
-    nombre: u.nombre,
-    rol: u.rol,
-    sede: Number(u.sede),
-    multi: u.multi
-  };
 }
 
 // Operaciones de negocio
@@ -1934,270 +1923,8 @@ export async function resetDatabase() {
   return true;
 }
 
-export async function guardarUsuario({ id, user, nombres, apellidos, rol, sede, password, activo, adminUser }) {
-  const uTrim = user ? user.trim().toLowerCase() : "";
-  const nom = (nombres || "").trim();
-  const ape = (apellidos || "").trim();
-  const r = (rol || "MOZO").toUpperCase();
-  const s = parseInt(sede, 10) || 1;
-  const act = activo !== false;
-  const admin = adminUser || "Administrador";
-
-  if (!nom) throw new Error("El nombre es obligatorio");
-  if (!["ADMIN", "CAJA", "MOZO", "COCINA"].includes(r)) throw new Error("Rol inválido");
-
-  const rolId = r === "ADMIN" ? 1 : r === "CAJA" ? 2 : r === "MOZO" ? 3 : 4;
-
-  if (isPostgres) {
-    const client = await pool.connect();
-    try {
-      if (id) {
-        const numId = Number(id);
-        const check = await client.query("SELECT id, username, nombres, apellidos, activo, rol_id, sede_id FROM usuario WHERE id = $1", [numId]);
-        if (check.rows.length === 0) throw new Error("Usuario no encontrado");
-        const uActual = check.rows[0];
-
-        let newHash = null;
-        if (password && password.trim()) {
-          newHash = await argon2.hash(password.trim());
-          await client.query(
-            `UPDATE usuario
-             SET sede_id = $1, rol_id = $2, nombres = $3, apellidos = $4, activo = $5, password_hash = $6
-             WHERE id = $7`,
-            [s, rolId, nom, ape, act, newHash, numId]
-          );
-        } else {
-          await client.query(
-            `UPDATE usuario
-             SET sede_id = $1, rol_id = $2, nombres = $3, apellidos = $4, activo = $5
-             WHERE id = $6`,
-            [s, rolId, nom, ape, act, numId]
-          );
-        }
-
-        let accionAud = "Usuario modificado";
-        if (uActual.activo === false && act === true) {
-          accionAud = "Usuario reactivado";
-        } else if (uActual.activo === true && act === false) {
-          accionAud = "Usuario desactivado";
-        } else if (newHash) {
-          accionAud = "Usuario editado y clave cambiada";
-        }
-
-        const det = `${uTrim || uActual.username} (${nom}${ape ? ' ' + ape : ''}) · Rol: ${r} · Sede: ${s === 1 ? 'Sáenz Peña' : 'Fernandini'} · ${act ? 'Activo' : 'Inactivo'}` +
-          (newHash ? " (clave actualizada)" : "");
-
-        await client.query(
-          "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
-          [admin, accionAud, det]
-        );
-
-        return { id: numId, user: uTrim || uActual.username, nombres: nom, apellidos: ape, rol: r, sede: s, activo: act };
-      } else {
-        if (!uTrim) throw new Error("El nombre de usuario es obligatorio");
-        if (!/^[a-z0-9_.-]+$/.test(uTrim)) throw new Error("El usuario solo puede contener letras minúsculas, números, guiones y puntos");
-        if (!password || password.trim().length < 4) throw new Error("La contraseña debe tener al menos 4 caracteres");
-
-        const existe = await client.query("SELECT id FROM usuario WHERE lower(username) = $1", [uTrim]);
-        if (existe.rows.length > 0) throw new Error("El nombre de usuario ya está registrado");
-
-        const hash = await argon2.hash(password.trim());
-        await client.query("SELECT setval(pg_get_serial_sequence('usuario', 'id'), COALESCE((SELECT MAX(id) FROM usuario), 1))");
-        const res = await client.query(
-          `INSERT INTO usuario (sede_id, rol_id, nombres, apellidos, username, password_hash, activo, creado_en)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, now()) RETURNING id`,
-          [s, rolId, nom, ape, uTrim, hash, act]
-        );
-        const newId = Number(res.rows[0].id);
-
-        await client.query(
-          "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
-          [admin, "Usuario creado", `${uTrim} (${nom}${ape ? ' ' + ape : ''}) · Rol: ${r} · Sede: ${s === 1 ? 'Sáenz Peña' : 'Fernandini'}`]
-        );
-
-        return { id: newId, user: uTrim, nombres: nom, apellidos: ape, rol: r, sede: s, activo: act };
-      }
-    } finally {
-      client.release();
-    }
-  } else {
-    if (!memState.usuarios) {
-      memState.usuarios = USUARIOS_BASE.map(u => ({ ...u, clave: u.clave }));
-    }
-
-    if (id) {
-      const idx = memState.usuarios.findIndex(x => Number(x.id) === Number(id));
-      if (idx < 0) throw new Error("Usuario no encontrado");
-      const u = memState.usuarios[idx];
-      const antActivo = u.activo !== false;
-      u.nombres = nom;
-      u.apellidos = ape;
-      u.nombre = nom + (ape ? " " + ape : "");
-      u.rol = r;
-      u.sede = s;
-      u.activo = act;
-      u.multi = r === "ADMIN" || r === "CAJA";
-
-      let accionAud = "Usuario modificado";
-      if (!antActivo && act) accionAud = "Usuario reactivado";
-      else if (antActivo && !act) accionAud = "Usuario desactivado";
-
-      if (password && password.trim()) {
-        u.clave = await argon2.hash(password.trim());
-        accionAud = "Usuario editado y clave cambiada";
-      }
-
-      memState.auditoria.push({
-        id: memState.auditoria.length + 1,
-        usuario: admin,
-        accion: accionAud,
-        detalle: `${u.user} (${u.nombre}) · Rol: ${r} · Sede: ${s}`,
-        cuando: Date.now()
-      });
-      return { id: u.id, user: u.user, nombres: nom, apellidos: ape, rol: r, sede: s, activo: act };
-    } else {
-      if (!uTrim) throw new Error("El usuario es obligatorio");
-      if (!password || password.trim().length < 4) throw new Error("La contraseña debe tener al menos 4 caracteres");
-      const existe = memState.usuarios.some(x => x.user.toLowerCase() === uTrim);
-      if (existe) throw new Error("El usuario ya existe");
-
-      const maxId = memState.usuarios.reduce((m, x) => Math.max(m, Number(x.id)), 0);
-      const newHash = await argon2.hash(password.trim());
-      const newU = {
-        id: maxId + 1,
-        user: uTrim,
-        nombres: nom,
-        apellidos: ape,
-        nombre: nom + (ape ? " " + ape : ""),
-        rol: r,
-        sede: s,
-        activo: act,
-        multi: r === "ADMIN" || r === "CAJA",
-        clave: newHash
-      };
-      memState.usuarios.push(newU);
-
-      memState.auditoria.push({
-        id: memState.auditoria.length + 1,
-        usuario: admin,
-        accion: "Usuario creado",
-        detalle: `${uTrim} (${nom}${ape ? ' ' + ape : ''}) · Rol: ${r} · Sede: ${s}`,
-        cuando: Date.now()
-      });
-      return { id: newU.id, user: newU.user, nombres: nom, apellidos: ape, rol: r, sede: s, activo: act };
-    }
-  }
-}
-
-export async function cambiarPasswordUsuario({ id, password, adminUser }) {
-  if (!password || password.trim().length < 4) throw new Error("La contraseña debe tener al menos 4 caracteres");
-  const numId = Number(id);
-  const admin = adminUser || "Administrador";
-  const hash = await argon2.hash(password.trim());
-
-  if (isPostgres) {
-    const client = await pool.connect();
-    try {
-      const res = await client.query("SELECT username, nombres FROM usuario WHERE id = $1", [numId]);
-      if (res.rows.length === 0) throw new Error("Usuario no encontrado");
-      const u = res.rows[0];
-
-      await client.query("UPDATE usuario SET password_hash = $1 WHERE id = $2", [hash, numId]);
-      await client.query(
-        "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
-        [admin, "Contraseña cambiada", `Contraseña actualizada para el usuario ${u.username} (${u.nombres})`]
-      );
-      return { ok: true, id: numId, user: u.username };
-    } finally {
-      client.release();
-    }
-  } else {
-    if (!memState.usuarios) memState.usuarios = USUARIOS_BASE.map(u => ({ ...u, clave: u.clave }));
-    const u = memState.usuarios.find(x => Number(x.id) === numId);
-    if (!u) throw new Error("Usuario no encontrado");
-    u.clave = hash;
-    memState.auditoria.push({
-      id: memState.auditoria.length + 1,
-      usuario: admin,
-      accion: "Contraseña cambiada",
-      detalle: `Contraseña actualizada para el usuario ${u.user}`,
-      cuando: Date.now()
-    });
-    return { ok: true, id: numId, user: u.user };
-  }
-}
-
-export async function eliminarUsuario({ id, adminUser }) {
-  const numId = Number(id);
-  const admin = adminUser || "Administrador";
-
-  if (isPostgres) {
-    const client = await pool.connect();
-    try {
-      const res = await client.query("SELECT id, username, nombres, activo FROM usuario WHERE id = $1", [numId]);
-      if (res.rows.length === 0) throw new Error("Usuario no encontrado");
-      const u = res.rows[0];
-
-      // Verificar si tiene comandas o atenciones
-      const comCheck = await client.query("SELECT COUNT(*) FROM comanda WHERE usuario_id = $1", [numId]);
-      const atCheck = await client.query("SELECT COUNT(*) FROM atencion WHERE mozo_id = $1", [numId]);
-      const totalRefs = parseInt(comCheck.rows[0].count, 10) + parseInt(atCheck.rows[0].count, 10);
-
-      if (totalRefs > 0) {
-        await client.query("UPDATE usuario SET activo = false WHERE id = $1", [numId]);
-        await client.query(
-          "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
-          [admin, "Usuario desactivado", `${u.username} (${u.nombres}) desactivado (posee ${totalRefs} registros asociados)`]
-        );
-        return { ok: true, id: numId, accion: "DESACTIVADO", user: u.username };
-      } else {
-        await client.query("DELETE FROM usuario WHERE id = $1", [numId]);
-        await client.query(
-          "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
-          [admin, "Usuario eliminado", `${u.username} (${u.nombres}) eliminado permanentemente`]
-        );
-        return { ok: true, id: numId, accion: "ELIMINADO", user: u.username };
-      }
-    } finally {
-      client.release();
-    }
-  } else {
-    if (!memState.usuarios) memState.usuarios = USUARIOS_BASE.map(u => ({ ...u, clave: u.clave }));
-    const idx = memState.usuarios.findIndex(x => Number(x.id) === numId);
-    if (idx < 0) throw new Error("Usuario no encontrado");
-    const u = memState.usuarios[idx];
-
-    let refs = 0;
-    (memState.atenciones || []).forEach(a => {
-      if (Number(a.mozoId) === numId) refs++;
-      (a.comandas || []).forEach(c => {
-        if (Number(c.usuarioId) === numId) refs++;
-      });
-    });
-
-    if (refs > 0) {
-      u.activo = false;
-      memState.auditoria.push({
-        id: memState.auditoria.length + 1,
-        usuario: admin,
-        accion: "Usuario desactivado",
-        detalle: `${u.user} (${u.nombre}) desactivado (posee historial)`,
-        cuando: Date.now()
-      });
-      return { ok: true, id: numId, accion: "DESACTIVADO", user: u.user };
-    } else {
-      memState.usuarios.splice(idx, 1);
-      memState.auditoria.push({
-        id: memState.auditoria.length + 1,
-        usuario: admin,
-        accion: "Usuario eliminado",
-        detalle: `${u.user} (${u.nombre}) eliminado`,
-        cuando: Date.now()
-      });
-      return { ok: true, id: numId, accion: "ELIMINADO", user: u.user };
-    }
-  }
-}
+/* La gestión de cuentas (crear, editar, restablecer acceso) vive en src/cuentas.mjs.
+   Aquí ya no existe ninguna función que reciba la contraseña de otra persona. */
 
 
 /* ═══════════════ Segunda versión: arqueo ciego de caja (HU-09) ═══════════════ */

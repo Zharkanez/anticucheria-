@@ -1,0 +1,13 @@
+# Nada de secretos ni documentos internos dentro de la imagen
+.env
+.env.*
+!.env.example
+.git
+node_modules
+dist
+tests
+docs
+Claude outputs
+.vscode
+.claude
+*.log
