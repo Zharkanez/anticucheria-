@@ -65,12 +65,14 @@ test.describe("Seguridad de la API", async () => {
     const r1 = await pedir("/api/estado", { token: "abc.def" });
     assert.equal(r1.status, 401);
     const bueno = await entrar("mozo1", "mozo1");
-    const [payload, sig] = bueno.split(".");
-    const datos = JSON.parse(Buffer.from(payload, "base64url").toString());
-    datos.rol = "ADMIN"; // intento de ascenderse a admin
-    const falso = Buffer.from(JSON.stringify(datos)).toString("base64url") + "." + sig;
+    // El token es aleatorio (256 bits) y el rol se lee de la base: cambiar un carácter no sirve de nada
+    const ultimo = bueno.slice(-1) === "A" ? "B" : "A";
+    const falso = bueno.slice(0, -1) + ultimo;
     const r2 = await pedir("/api/reset", { metodo: "POST", token: falso });
     assert.equal(r2.status, 401);
+    // Y los tokens del formato anterior (payload.firma con rol dentro) tampoco
+    const viejo = Buffer.from(JSON.stringify({ id: 1, rol: "ADMIN", exp: Date.now() + 1e6 })).toString("base64url") + ".firma";
+    assert.equal((await pedir("/api/estado", { token: viejo })).status, 401);
   });
 
   test("las contraseñas comodín ya no funcionan", async () => {

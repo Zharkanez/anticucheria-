@@ -1,6 +1,6 @@
 {
   "name": "anticucheria-cecis",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Landing publica e intranet de Anticucheria Cecis - Callao, Peru",
   "scripts": {
@@ -11,7 +11,8 @@
     "db:up": "docker compose up -d",
     "db:down": "docker compose down",
     "db:reset": "docker compose down -v && docker compose up -d",
-    "db:sql": "docker exec -it cecis_db psql -U cecis -d cecis"
+    "db:sql": "docker exec -it cecis_db psql -U cecis -d cecis",
+    "superadmin": "node scripts/superadmin.mjs"
   },
   "engines": {
     "node": ">=18"

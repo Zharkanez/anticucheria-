@@ -55,7 +55,15 @@ tests/
 src/
   api.mjs               Rutas de la API y permisos por rol
   db.mjs                PostgreSQL o modo local en memoria
-db/                     PostgreSQL: esquema, vistas y datos iniciales
+  cuentas.mjs           Cuentas, códigos de un solo uso, sesiones, superadmin, plataforma
+  seguridad.mjs         Política de contraseñas, Argon2id, límite de intentos, tema
+  migraciones.mjs       Migración de seguridad (v3): reglas CHECK, sesiones, auditoría inmutable
+  auth.mjs              Cookie de sesión HttpOnly y defensa CSRF
+db/
+  esquema_actual.sql    Esquema REAL (pg_dump). Solo para leer: el servidor crea la base solo
+  diseno-original/      Modelo de la etapa 1 (ya no se ejecuta)
+scripts/superadmin.mjs  Recuperar al superadministrador por consola
+SEGURIDAD.md            Qué se protege, cómo y por qué
 docs/
   dossier-tecnico.html  Arquitectura y decisiones (ábrelo en el navegador)
   plan-de-pruebas.md    Plan de pruebas y criterios de aceptación
@@ -74,7 +82,8 @@ Los tres módulos son independientes: puedes tocar el CSS de la landing sin ries
 |---|---|
 | `npm start` | Levanta el servidor en modo producción |
 | `npm run dev` | Levanta el servidor de desarrollo en el puerto 5173 |
-| `npm test` | Corre las 111 pruebas automatizadas (dominio, datos, API, seguridad, caja, insumos…) |
+| `npm test` | Corre las 125 pruebas automatizadas (dominio, datos, API, seguridad, cuentas, caja, insumos…) |
+| `npm run superadmin -- recuperar <usuario>` | Genera un código de recuperación para un superadmin (requiere `DATABASE_URL`) |
 | `npm run build` | Genera `dist/` con cada página en **un solo archivo** |
 | `npm run db:up` | Levanta PostgreSQL local con Docker |
 | `npm run db:sql` | Abre `psql` dentro del contenedor |
@@ -140,26 +149,50 @@ El proyecto incluye configuración lista para desplegar en cualquier plataforma 
 
 Abre `sistema.html`. Trae cargada una noche de trabajo y un mes de historial de ventas.
 
-Entras con usuario y contraseña. Las contraseñas se guardan con **Argon2id** y, al entrar, el servidor entrega una **sesión firmada** (válida 12 horas) que acompaña cada llamada a la API. Sin sesión, la API no responde nada salvo `/api/health`, `/api/landing` y el login; y cada acción revisa el rol (un mozo no puede cobrar, borrar productos ni crear usuarios).
+Entras con usuario y contraseña. Las contraseñas se guardan con **Argon2id** y la sesión viaja en una **cookie HttpOnly** que el servidor puede revocar en cualquier momento. El detalle de la seguridad está en **`SEGURIDAD.md`**.
 
-**Usuarios de prueba (solo cuando la base se crea por primera vez):**
+### Roles
+
+| Rol | Qué hace | Qué NO ve |
+|---|---|---|
+| **Superadministrador** | Instala la plataforma, crea administradores, sedes, colores, política de seguridad, sesiones abiertas, auditoría de seguridad | Mesas, caja, ventas, carta |
+| **Administrador** | Operación diaria de las dos sedes: caja, cobros, carta, insumos, reportes, personal (mozos y cocina) | Cuentas de administración, configuración de la plataforma |
+| **Mozo** | Mesas y pedidos de **su** sede | Ventas, clientes, auditoría, otras sedes |
+| **Cocina** | Pantalla de pedidos de **su** sede, ingreso de insumos | Ventas, clientes, auditoría, otras sedes |
+
+### Contraseñas: nadie escribe la de otro
+
+1. Quien administra crea la cuenta **sin contraseña**. El sistema muestra **una sola vez** un código de un solo uso (`K7QM-X2PD-9RTA`).
+2. Se lo entrega a la persona. Ella entra a *sistema.html → «Tengo un código de activación»*, escribe su usuario, el código y **elige su contraseña**.
+3. **¿Olvidó la contraseña?** Quien administra pulsa **«Restablecer acceso»**: la contraseña vieja deja de funcionar, se cierran sus sesiones y sale un código nuevo.
+
+El código se guarda cifrado (Argon2id), vence en 24 horas y admite 5 intentos.
+
+### Primera instalación en producción
+
+Con `NODE_ENV=production` **no se crean usuarios de prueba**. Al abrir `sistema.html` aparece **«Configuración inicial»**: pide el código de instalación (variable `SETUP_TOKEN`, o el que imprime el servidor en el log) y crea el primer superadministrador. Desde su panel se crean los administradores.
+
+> Si la base ya estaba en producción con las claves de prueba (admin/admin…), al arrancar la v3 esas cuentas **quedan bloqueadas**. Haz la configuración inicial y luego «Restablecer acceso» a cada una.
+
+**Usuarios de prueba (solo en desarrollo y en modo local):**
 
 | Usuario | Contraseña | Rol | Sede |
 |---|---|---|---|
+| `super` | `super` | Superadministrador | Plataforma |
 | `admin` | `admin` | Administración — ve y cambia entre las dos sedes | Ambas |
 | `mozo1` / `mozo2` | igual al usuario | Mozo | Sáenz Peña |
 | `cocina1` | `cocina1` | Cocina | Sáenz Peña |
 | `mozo3` | `mozo3` | Mozo | Fernandini |
 | `cocina2` | `cocina2` | Cocina | Fernandini |
 
-> ⚠️ **En producción cambia todas estas contraseñas** desde Admin → Personal apenas despliegues. El servidor ya no las vuelve a poner al reiniciar, así que el cambio se respeta. Para una base nueva puedes definir `ADMIN_PASSWORD` y el admin nacerá con esa clave.
-
 ### Variables de entorno de seguridad
 
 | Variable | Para qué |
 |---|---|
-| `SESSION_SECRET` | Firma las sesiones. Ponla en Railway; si falta, todos deben volver a entrar tras cada reinicio. |
-| `ADMIN_PASSWORD` | Opcional. Clave del admin solo al crear la base por primera vez. |
+| `NODE_ENV=production` | Exige base de datos, sin usuarios demo, sin «Reiniciar datos», cookies Secure y HSTS |
+| `SETUP_TOKEN` | Código de la configuración inicial (si falta, se imprime uno en el log) |
+| `TRUST_PROXY=1` | Detrás de Railway/Render: usa la IP real para el límite de intentos |
+| `DB_SSL_CA` | Opcional: certificado de la base para verificar TLS |
 
 Ya no hay rol de Caja: caja y administración son la misma persona, así que cobrar, ver comprobantes y administrar la carta viven todos dentro de **Admin**.
 
@@ -208,6 +241,7 @@ Lo que antes figuraba como pendiente para producción ya está hecho:
 4. ✅ Cierre de caja con arqueo ciego (HU-09)
 5. ✅ Buscador de clientes con autocompletado al cobrar
 6. ✅ Despliegue listo (Railway, Render, Docker) y cola sin conexión en la tablet
+7. ✅ Tercera versión: superadministrador, códigos de un solo uso, sesiones revocables, esquema único con reglas en la base (ver `SEGURIDAD.md`)
 
 Fuera de alcance por decisión: facturación electrónica con SUNAT (los comprobantes son internos).
 

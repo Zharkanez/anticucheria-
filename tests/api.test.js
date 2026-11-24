@@ -121,53 +121,46 @@ test.describe("Capa de Base de Datos y API Dinámica", async () => {
     assert.ok(existe, "el evento de auditoría debe persistir en el estado");
   });
 
-  test("gestión de usuarios: crear, autenticar, editar, cambiar clave y auditar", async () => {
-    // 1. Crear nuevo usuario
-    const nuevoU = await db.guardarUsuario({
-      user: "mozo_test",
-      nombres: "Mateo",
-      apellidos: "Gómez",
-      rol: "MOZO",
-      sede: 1,
-      password: "clave_segura_123",
-      activo: true,
-      adminUser: "Cecilia"
-    });
-    assert.ok(nuevoU, "debe crear usuario");
-    assert.equal(nuevoU.user, "mozo_test");
-    assert.equal(nuevoU.rol, "MOZO");
+  test("gestión de usuarios: crear con código, activar, restablecer acceso, desactivar y auditar", async () => {
+    const cuentas = await import("../src/cuentas.mjs");
+    const admin = { id: 1, user: "admin", nombre: "Cecilia", rol: "ADMIN" };
 
-    // 2. Verificar que el usuario figura en getEstado().usuarios
+    // 1. Crear: la cuenta nace SIN contraseña y con un código de un solo uso
+    const creada = await cuentas.crearCuenta(admin, { user: "mozo_test", nombres: "Mateo", apellidos: "Gómez", rol: "MOZO", sede: 1 });
+    assert.equal(creada.usuario.user, "mozo_test");
+    assert.equal(creada.usuario.estadoCuenta, "PENDIENTE");
+    assert.match(creada.codigo, /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+
+    // 2. Figura en el estado general
     const est1 = await db.getEstado();
-    const uEnLista = (est1.usuarios || []).find(x => x.user === "mozo_test");
-    assert.ok(uEnLista, "el nuevo usuario debe figurar en getEstado().usuarios");
-    assert.equal(uEnLista.rol, "MOZO");
+    assert.ok((est1.usuarios || []).find(x => x.user === "mozo_test"), "el nuevo usuario debe figurar en getEstado().usuarios");
 
-    // 3. Autenticar con la nueva clave
-    const loginOk = await db.autenticarUsuario("mozo_test", "clave_segura_123");
-    assert.ok(loginOk, "nuevo usuario debe poder iniciar sesión");
+    // 3. El trabajador canjea el código y elige su contraseña; el código no sirve dos veces
+    await cuentas.canjearCodigo({ user: "mozo_test", codigo: creada.codigo, password: "Brasa-Chalaca-2026" });
+    const loginOk = await db.autenticarUsuario("mozo_test", "Brasa-Chalaca-2026");
+    assert.ok(loginOk, "debe poder iniciar sesión con la contraseña que eligió");
     assert.equal(loginOk.rol, "MOZO");
+    await assert.rejects(() => cuentas.canjearCodigo({ user: "mozo_test", codigo: creada.codigo, password: "Otra-Clave-2026x" }));
 
-    // 4. Cambiar contraseña
-    await db.cambiarPasswordUsuario({
-      id: nuevoU.id,
-      password: "nueva_clave_456",
-      adminUser: "Cecilia"
-    });
-    const loginNuevo = await db.autenticarUsuario("mozo_test", "nueva_clave_456");
-    assert.ok(loginNuevo, "debe autenticar con la nueva clave");
-    const loginViejo = await db.autenticarUsuario("mozo_test", "clave_segura_123");
-    assert.equal(loginViejo, null, "clave antigua ya no debe funcionar");
+    // 4. Restablecer acceso: la contraseña vieja deja de funcionar y hay un código nuevo
+    const rest = await cuentas.restablecerAcceso(admin, creada.usuario.id);
+    assert.equal(await db.autenticarUsuario("mozo_test", "Brasa-Chalaca-2026"), null, "la contraseña anterior queda anulada");
+    await cuentas.canjearCodigo({ user: "mozo_test", codigo: rest.codigo, password: "Carbon-Callao-1949" });
+    assert.ok(await db.autenticarUsuario("mozo_test", "Carbon-Callao-1949"));
 
-    // 5. Eliminar usuario
-    const delRes = await db.eliminarUsuario({ id: nuevoU.id, adminUser: "Cecilia" });
-    assert.ok(delRes.ok, "debe responder con éxito");
+    // 5. Desactivar (baja lógica): ya no entra
+    const des = await cuentas.editarCuenta(admin, creada.usuario.id, { activo: false });
+    assert.equal(des.activo, false);
+    assert.equal(await db.autenticarUsuario("mozo_test", "Carbon-Callao-1949"), null);
 
-    // 6. Verificar que cada acción quedó grabada en auditoría
+    // 6. Todo quedó en auditoría, sin el código ni la contraseña
     const estFinal = await db.getEstado();
-    const audCreacion = estFinal.auditoria.find(a => a.accion === "Usuario creado" && a.detalle.includes("mozo_test"));
-    assert.ok(audCreacion, "debe existir registro de auditoría de creación de usuario");
-    const audClave = estFinal.auditoria.find(a => a.accion === "Contraseña cambiada" && a.detalle.includes("mozo_test"));
-    assert.ok(audClave, "debe existir registro de auditoría de cambio de clave");
+    const aud = estFinal.auditoria.filter(a => (a.detalle || "").includes("mozo_test"));
+    for (const accion of ["Cuenta creada", "Cuenta activada", "Acceso restablecido", "Contraseña restablecida", "Cuenta desactivada"]) {
+      assert.ok(aud.find(a => a.accion === accion), `debe existir auditoría de «${accion}»`);
+    }
+    const texto = JSON.stringify(estFinal.auditoria);
+    assert.ok(!texto.includes(creada.codigo) && !texto.includes(rest.codigo), "los códigos nunca se guardan en claro");
+    assert.ok(!texto.includes("Carbon-Callao-1949"), "las contraseñas nunca se guardan");
   });
 });

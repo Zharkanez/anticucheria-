@@ -221,3 +221,16 @@ Se declaran para que nadie los confunda con defectos:
 - [ ] Probado en la pantalla real de cocina, con las manos grasosas
 - [ ] Dos o tres noches en paralelo con el cuaderno, sin depender del sistema
 - [ ] Lista de cambios del equipo recogida y priorizada
+
+---
+
+## Tercera versión · Recorridos de seguridad (R10–R13)
+
+| # | Recorrido | Criterio de aceptación |
+|---|---|---|
+| R10 | Admin crea la cuenta `rosa.mozo` en **Personal** | No pide contraseña; muestra un código `XXXX-XXXX-XXXX` una sola vez; la cuenta figura «Por activar» |
+| R11 | Rosa entra a «Tengo un código», escribe usuario, código y una contraseña | Las reglas se marcan en verde; entra directo a su salón; el mismo código ya no sirve |
+| R12 | Rosa falla la contraseña 5 veces; el admin pulsa «Restablecer acceso» | Queda bloqueada aunque escriba la correcta; tras restablecer, la clave vieja no sirve y la tablet donde estaba abierta pide iniciar sesión |
+| R13 | `super` entra al panel de plataforma | Ve Inicio, Administradores, Sedes, Apariencia, Seguridad, Sesiones y Auditoría; no ve mesas ni caja; al cambiar los colores las tablets los toman al actualizarse |
+
+Las pruebas automáticas equivalentes están en `tests/cuentas.test.js`.

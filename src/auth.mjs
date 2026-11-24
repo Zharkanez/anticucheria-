@@ -1,51 +1,61 @@
 /**
- * Sesiones firmadas · Anticuchería Cecis
+ * Sesiones · Anticuchería Cecis
  *
- * Al iniciar sesión el servidor entrega un token firmado con HMAC-SHA256.
- * Cada petición a la API lo trae en la cabecera  Authorization: Bearer <token>
- * (o en ?token= para EventSource, que no permite cabeceras).
+ * El navegador recibe la sesión en una cookie HttpOnly + SameSite=Strict (+ Secure en HTTPS):
+ * el JavaScript de la página no puede leerla, así que un XSS no puede robarla, y otro sitio
+ * no puede usarla. Las herramientas y las pruebas pueden mandar el mismo token en
+ * "Authorization: Bearer <token>".
  *
- * El secreto sale de SESSION_SECRET. Si no está definido se genera uno al azar
- * al arrancar: funciona, pero todas las sesiones se cierran en cada reinicio.
+ * Toda petición que cambia algo y llega con cookie debe traer la cabecera X-Requested-With: cecis
+ * (un formulario de otro sitio no puede ponerla). Es la defensa contra CSRF.
  */
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { leerSesion } from "./cuentas.mjs";
+import { esProduccion } from "./seguridad.mjs";
 
-const SECRETO = process.env.SESSION_SECRET || randomBytes(32).toString("hex");
-export const secretoEfimero = !process.env.SESSION_SECRET;
+export const COOKIE = "cecis_sid";
 
-const DURACION_MS = 12 * 60 * 60 * 1000; // un turno largo
-
-function firma(datos) {
-  return createHmac("sha256", SECRETO).update(datos).digest("base64url");
-}
-
-export function crearToken(u) {
-  const payload = Buffer.from(JSON.stringify({
-    id: u.id, user: u.user, nombre: u.nombre, rol: u.rol, sede: u.sede,
-    exp: Date.now() + DURACION_MS,
-  })).toString("base64url");
-  return `${payload}.${firma(payload)}`;
-}
-
-export function verificarToken(token) {
-  if (typeof token !== "string") return null;
-  const [payload, sig] = token.split(".");
-  if (!payload || !sig) return null;
-  const esperada = Buffer.from(firma(payload));
-  const recibida = Buffer.from(sig);
-  if (esperada.length !== recibida.length || !timingSafeEqual(esperada, recibida)) return null;
-  try {
-    const datos = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    if (!datos.exp || datos.exp < Date.now()) return null;
-    return datos;
-  } catch {
-    return null;
+function tokenDeCookie(req) {
+  const cab = req.headers.cookie || "";
+  for (const parte of cab.split(";")) {
+    const [k, ...v] = parte.trim().split("=");
+    if (k === COOKIE) return decodeURIComponent(v.join("="));
   }
+  return null;
 }
 
-/** Devuelve la sesión de la petición o null. */
-export function sesionDe(req, url) {
+/** Devuelve { token, viaCookie } o null. */
+export function tokenDe(req) {
   const cab = req.headers.authorization || "";
-  const token = cab.startsWith("Bearer ") ? cab.slice(7) : url.searchParams.get("token");
-  return verificarToken(token);
+  if (cab.startsWith("Bearer ")) return { token: cab.slice(7).trim(), viaCookie: false };
+  const c = tokenDeCookie(req);
+  return c ? { token: c, viaCookie: true } : null;
+}
+
+/** Sesión viva de la petición (con rol y sede actuales leídos de la base) o null. */
+export async function sesionDe(req) {
+  const t = tokenDe(req);
+  if (!t) return null;
+  const s = await leerSesion(t.token);
+  return s ? { ...s, viaCookie: t.viaCookie } : null;
+}
+
+function esHttps(req) {
+  return esProduccion || req.headers["x-forwarded-proto"] === "https" || Boolean(req.socket && req.socket.encrypted);
+}
+
+export function cookieSesion(req, token, expira) {
+  const maxAge = Math.max(0, Math.floor((expira - Date.now()) / 1000));
+  return `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${esHttps(req) ? "; Secure" : ""}`;
+}
+
+export function cookieBorrada(req) {
+  return `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${esHttps(req) ? "; Secure" : ""}`;
+}
+
+/** true si la petición cambia datos con cookie y no trae la cabecera anti-CSRF. */
+export function faltaCabeceraCsrf(req) {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return false;
+  const t = tokenDe(req);
+  if (!t || !t.viaCookie) return false; // sin cookie (o con Bearer) el navegador no puede ser engañado
+  return req.headers["x-requested-with"] !== "cecis";
 }

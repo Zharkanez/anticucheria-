@@ -37,10 +37,44 @@ const TIPOS = {
   ".ico":  "image/x-icon",
 };
 
-// Iniciar conexión con la base de datos
-await initDb();
+// Iniciar conexión con la base de datos. En producción, si falla, el proceso termina:
+// es preferible que Railway/Render lo reinicie a servir datos falsos.
+try {
+  await initDb();
+} catch (err) {
+  console.error("✖ No se pudo iniciar:", err.message);
+  process.exit(1);
+}
+
+const esProd = process.env.NODE_ENV === "production";
+
+/* Cabeceras de seguridad para TODAS las respuestas (OWASP Secure Headers).
+   CSP: solo se ejecuta JavaScript propio; nada de scripts en línea ni de terceros. */
+const CABECERAS_SEGURIDAD = {
+  "Content-Security-Policy": [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: blob:",
+    "media-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; "),
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  ...(esProd ? { "Strict-Transport-Security": "max-age=31536000; includeSubDomains" } : {}),
+};
 
 const server = createServer(async (req, res) => {
+  for (const [k, v] of Object.entries(CABECERAS_SEGURIDAD)) res.setHeader(k, v);
   try {
     // Si la ruta pertenece a la API, procesarla
     if (req.url.startsWith("/api/")) {
@@ -72,7 +106,11 @@ const server = createServer(async (req, res) => {
     if (rango && tipo.startsWith("video/")) {
       const [ini, fin] = rango.replace("bytes=", "").split("-");
       const desde = parseInt(ini, 10);
-      const hasta = fin ? parseInt(fin, 10) : datos.length - 1;
+      const hasta = fin ? Math.min(parseInt(fin, 10), datos.length - 1) : datos.length - 1;
+      if (!Number.isInteger(desde) || !Number.isInteger(hasta) || desde < 0 || desde > hasta) {
+        res.writeHead(416, { "Content-Range": `bytes */${datos.length}` }).end();
+        return;
+      }
       res.writeHead(206, {
         "Content-Type": tipo,
         "Content-Range": `bytes ${desde}-${hasta}/${datos.length}`,
@@ -98,11 +136,15 @@ const server = createServer(async (req, res) => {
     res.end(`<!doctype html><meta charset="utf-8">
       <body style="font-family:system-ui;background:#F6EBD8;color:#2A1B11;padding:48px">
       <h1 style="margin:0 0 8px">404</h1>
-      <p>No existe <code>${req.url}</code></p>
+      <p>No existe <code>${String(req.url).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";")}</code></p>
       <p><a href="/index.html">Landing</a> · <a href="/sistema.html">Sistema</a></p>
       </body>`);
   }
 });
+
+// Sin "X-Powered-By" ni versión; tiempos límite contra conexiones lentas (slowloris)
+server.headersTimeout = 20_000;
+server.requestTimeout = 30_000;
 
 server.listen(PUERTO, "0.0.0.0", () => {
   console.log(`
