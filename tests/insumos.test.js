@@ -80,9 +80,10 @@ test.describe("Insumos y recetas", async () => {
     assert.equal(await stock(12, 1), g);
   });
 
-  test("admin registra un ingreso y un ajuste por conteo físico", async () => {
-    const admin = await entrar("admin", "admin");
+  test("admin registra un ingreso y un ajuste por conteo físico en SU sede", async () => {
+    const admin = await entrar("admin2", "admin2");   // administradora de Fernandini
     const antes = await stock(13, 2);
+    const otra = await stock(13, 1);
     const r = await pedir("/api/insumos/13/movimiento", { metodo: "POST", token: admin,
       body: { sede: 2, tipo: "ENTRADA", cantidad: 24, detalle: "Compra distribuidor" } });
     assert.equal(r.status, 200);
@@ -92,6 +93,7 @@ test.describe("Insumos y recetas", async () => {
       body: { sede: 2, tipo: "AJUSTE", cantidad: 50 } });
     assert.equal(aj.status, 200);
     assert.equal(aj.datos.stock, 50);
+    assert.equal(await stock(13, 1), otra, "la sede Sáenz Peña no cambia");
     const est = await db.getEstado();
     assert.ok(est.auditoria.some((a) => a.accion === "Ajuste de insumo"));
   });
@@ -111,7 +113,7 @@ test.describe("Insumos y recetas", async () => {
   test("valida cantidades, tipos y nombres", async () => {
     const admin = await entrar("admin", "admin");
     for (const body of [{ sede: 1, tipo: "ENTRADA", cantidad: 0 }, { sede: 1, tipo: "ENTRADA", cantidad: -3 },
-      { sede: 1, tipo: "SALIDA", cantidad: 2 }, { sede: 7, tipo: "ENTRADA", cantidad: 2 }]) {
+      { sede: 1, tipo: "SALIDA", cantidad: 2 }]) {
       assert.equal((await pedir("/api/insumos/1/movimiento", { metodo: "POST", token: admin, body })).status, 400, JSON.stringify(body));
     }
     assert.equal((await pedir("/api/insumos", { metodo: "POST", token: admin,

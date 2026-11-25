@@ -28,15 +28,20 @@ import {
   SEDES_BASE,
   PRODUCTOS_BASE
 } from "./db.mjs";
-import { contexto } from "./contexto.mjs";
 import { sesionDe, tokenDe, cookieSesion, cookieBorrada, faltaCabeceraCsrf } from "./auth.mjs";
 import {
   autenticar, crearSesion, revocarSesion, canjearCodigo, cambiarMiPassword, crearCuenta, editarCuenta,
   restablecerAcceso, listarCuentas, estadosDeCuenta, necesitaConfiguracion, crearSuperadminInicial,
-  obtenerTema, guardarTema, obtenerSeguridad, guardarSeguridad, listarSedes, editarSede, listarSesiones,
+  obtenerTema, guardarTema, obtenerSeguridad, guardarSeguridad, listarSesiones,
   revocarSesionPorId, auditoriaPlataforma, resumenCuentas, ErrorCuenta, leerSesion,
 } from "./cuentas.mjs";
 import { esProduccion, permitirIntento, ipDe } from "./seguridad.mjs";
+import {
+  listarSedes, editarSede, crearSede, cambiarEstadoSede, ErrorOperacion, exigirSedeOperativa, sedeDeMesa,
+  sedeDeAtencion, sedesDeItems, sedeDeNotificacion, cambiarEstadoProductoSede, cambiarInsumoSede, validarLineas,
+  liberarMesa, listarPedidos, detallePedido, resumenOperacion, listarComprobantes,
+} from "./operacion.mjs";
+import { fijarContexto } from "./contexto.mjs";
 
 const ARRANQUE = Date.now();
 
@@ -59,17 +64,16 @@ const PERMISO = {
   verAuditoria:  ["ADMIN", "CAJA"],
   reset:         ["ADMIN"],
   plataforma:    ["SUPERADMIN"],
+  liberarMesa:   ["ADMIN", "MOZO"],
+  verPedidos:    ["ADMIN", "SUPERADMIN"],
   tiempoReal:    ["ADMIN", "CAJA", "MOZO", "COCINA", "SUPERADMIN"],
   miCuenta:      ["ADMIN", "CAJA", "MOZO", "COCINA", "SUPERADMIN"],
 };
-// El superadministrador NO entra a la operación (mesas, caja, ventas): no está en TODOS.
 
-// Clientes SSE conectados: res → token de su sesión (para revisarla cada minuto)
+// Clientes SSE conectados (res → token de su sesión)
 const sseClients = new Map();
 
-/* El canal en tiempo real solo avisa QUÉ cambió, nunca los datos: cada pantalla vuelve a pedir
-   /api/estado y recibe solo lo que su rol puede ver. (Antes viajaban comprobantes con DNI a
-   todas las tablets, incluidas las de los mozos.) */
+/* El canal en tiempo real solo avisa qué cambió; cada pantalla vuelve a pedir su estado. */
 export function broadcastEvent(event, _data) {
   const payload = `event: ${event}\ndata: {"t":${Date.now()}}\n\n`;
   for (const res of sseClients.keys()) {
@@ -81,7 +85,7 @@ export function broadcastEvent(event, _data) {
   }
 }
 
-// Si una sesión se revoca (desactivación, restablecer acceso, cierre remoto), su canal se corta
+// Corta el canal de las sesiones revocadas
 setInterval(async () => {
   for (const [res, token] of sseClients) {
     try {
@@ -112,7 +116,7 @@ async function leerJson(req) {
 }
 
 function sendError(res, err) {
-  if (err instanceof ErrorCuenta) {
+  if (err instanceof ErrorCuenta || err instanceof ErrorOperacion) {
     sendJson(res, err.status, { error: err.message });
     return;
   }
@@ -124,8 +128,6 @@ function sendError(res, err) {
   sendJson(res, 500, { error: "Error interno del servidor" });
 }
 
-/* Sin Access-Control-Allow-Origin: la API solo la usa la propia página (mismo origen).
-   Antes respondía "*", lo que dejaba a cualquier sitio leerla si conseguía un token. */
 function sendJson(res, statusCode, data, extra = {}) {
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
@@ -143,15 +145,16 @@ function limitar(res, clave, opciones) {
   return true;
 }
 
-/** Qué parte del estado ve cada rol. */
+/** Qué parte del estado ve cada rol: cada persona solo ve su sede. */
 async function estadoParaRol(estado, sesion) {
   const rol = sesion.rol;
+  const sede = Number(sesion.sede);
+  const deSede = (lista) => (lista || []).filter(x => Number(x.sede) === sede);
   const e = { ...estado };
-  e.sedes = await listarSedes();
+  e.sedes = (await listarSedes()).filter(s => s.id === sede);
   e.tema = await obtenerTema();
 
-  // Nunca viaja el superadministrador ni datos de credenciales a la operación
-  let usuarios = (e.usuarios || []).filter(u => u.rol !== "SUPERADMIN");
+  let usuarios = deSede(e.usuarios).filter(u => u.rol !== "SUPERADMIN");
   if (rol === "ADMIN") {
     const estados = await estadosDeCuenta();
     usuarios = usuarios.map(u => {
@@ -163,20 +166,30 @@ async function estadoParaRol(estado, sesion) {
   }
   e.usuarios = usuarios;
 
+  e.productos = (e.productos || []).map(({ porSede, ...p }) => ({
+    ...p, estado: p.estado === "INACTIVO" ? "INACTIVO" : ((porSede || {})[sede] || "ACTIVO"),
+  }));
+  e.insumos = (e.insumos || []).map(({ inactivo, ...i }) => ({
+    ...i, stock: { [sede]: Number((i.stock || {})[sede] || 0) }, activo: !(inactivo || []).includes(sede),
+  }));
+  e.mesas = deSede(e.mesas);
+  e.atenciones = deSede(e.atenciones);
+  e.notificaciones = deSede(e.notificaciones);
+  e.comprobantes = deSede(e.comprobantes);
+  e.cierres = deSede(e.cierres);
+  e.movInsumos = deSede(e.movInsumos);
+  e.auditoria = deSede(e.auditoria).sort((x, y) => x.cuando - y.cuando).slice(-300);
+  e.comprobantes = e.comprobantes.sort((x, y) => x.emitidoEn - y.emitidoEn).slice(-250);
+  e.cierres = e.cierres.slice(0, 30);
+  e.jornada = { [sede]: (e.jornada || {})[sede] || { abierta: false, inicial: 0, desde: Date.now() } };
+  e.correl = { [sede]: (e.correl || {})[sede] };
+
   if (rol === "MOZO" || rol === "COCINA") {
-    // Ventas, clientes (DNI/RUC), arqueos y auditoría no son de su incumbencia
     e.comprobantes = [];
     e.auditoria = [];
     e.cierres = [];
     e.movInsumos = [];
-  }
-  if (!["ADMIN", "CAJA"].includes(rol)) {
-    // Quien trabaja en una sola sede solo ve su sede
-    const s = Number(sesion.sede);
-    const deSede = (lista) => (lista || []).filter(x => Number(x.sede) === s);
-    e.mesas = deSede(e.mesas);
-    e.atenciones = deSede(e.atenciones);
-    e.notificaciones = deSede(e.notificaciones);
+    if (rol === "MOZO") e.insumos = [];
   }
   return e;
 }
@@ -192,19 +205,15 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  // Defensa CSRF: una petición que cambia datos con la cookie de sesión debe traer la cabecera propia
+  // Protección CSRF
   if (faltaCabeceraCsrf(req)) {
     sendJson(res, 403, { error: "Petición rechazada (falta la cabecera de la aplicación)" });
     return true;
   }
 
   const ip = ipDe(req);
-  // La auditoría toma de aquí el id y la IP de quien hace la petición
-  const actor = { usuarioId: null, nombre: null, ip };
-  contexto.enterWith(actor);
   const ua = req.headers["user-agent"] || null;
-  // La página propia manda X-Requested-With: cecis; a ella no se le devuelve el token en el cuerpo
-  // (lo recibe en la cookie HttpOnly, donde un script no lo puede leer).
+  // El navegador recibe el token solo en la cookie HttpOnly
   const esNavegador = req.headers["x-requested-with"] === "cecis";
   async function entregarSesion(usuario, status = 200) {
     const { token, expira } = await crearSesion(usuario, { ip, ua });
@@ -223,7 +232,7 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  // 1b. Colores de la plataforma (públicos: la pantalla de acceso ya se ve con el tema)
+  // 1b. Colores de la plataforma (públicos)
   if (ruta === "/api/tema" && metodo === "GET") {
     try {
       const seg = await obtenerSeguridad();
@@ -232,7 +241,7 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  // 1c. Configuración inicial: crear el primer superadministrador (exige el código del log del servidor)
+  // 1c. Configuración inicial: primer superadministrador
   if (ruta === "/api/setup" && metodo === "POST") {
     if (limitar(res, "setup:" + ip, { max: 10, ventanaMs: 15 * 60_000 })) return true;
     try {
@@ -252,7 +261,6 @@ export async function handleApiRequest(req, res) {
       if (limitar(res, "login:" + ip + ":" + quien, { max: 10, ventanaMs: 10 * 60_000 })) return true;
       const r = await autenticar(user, password, { ip });
       if (!r.ok) {
-        // Mismo mensaje exista o no el usuario, esté bloqueado o pendiente de activar
         sendJson(res, 401, { error: "Usuario o contraseña incorrectos" });
         return true;
       }
@@ -274,7 +282,7 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  // 3c. Cerrar sesión (revoca el token en el servidor, no solo en el navegador)
+  // 3c. Cerrar sesión
   if (ruta === "/api/auth/salir" && metodo === "POST") {
     const t = tokenDe(req);
     try { if (t) await revocarSesion(t.token); } catch { /* igual se borra la cookie */ }
@@ -282,7 +290,7 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  // 3d. ¿Hay una sesión viva en esta cookie? (al recargar la página)
+  // 3d. Sesión actual
   if (ruta === "/api/auth/sesion" && metodo === "GET") {
     const ses = await sesionDe(req);
     if (!ses) { sendJson(res, 200, { ok: false }); return true; }
@@ -298,7 +306,7 @@ export async function handleApiRequest(req, res) {
       fundado: 1949,
       horario: "16:00 – 23:00",
       telefonoWa: "+51907905953",
-      sedes: SEDES_BASE,
+      sedes: (await listarSedes()).filter(s => s.activa).map(({ id, nombre, dir }) => ({ id, nombre, dir })),
       cartaDestacada: PRODUCTOS_BASE.slice(0, 8)
     });
     return true;
@@ -311,11 +319,18 @@ export async function handleApiRequest(req, res) {
     sendJson(res, 401, { error: "Sesión requerida" });
     return true;
   }
-  actor.usuarioId = Number(sesion.id) || null;
-  actor.nombre = sesion.nombre || null;
+  fijarContexto({ sede: sesion.rol === "SUPERADMIN" ? null : sesion.sede, usuarioId: sesion.id, nombre: sesion.nombre, ip });
   const permite = (accion) => {
     if ((PERMISO[accion] || TODOS).includes(sesion.rol)) return true;
     sendJson(res, 403, { error: "No tienes permiso para esta acción" });
+    return false;
+  };
+  // Cada persona opera solo en su sede
+  const enMiSede = (sedes) => {
+    const lista = (Array.isArray(sedes) ? sedes : [sedes]).filter(x => x !== null && x !== undefined);
+    if (!lista.length) { sendJson(res, 404, { error: "No encontrado" }); return false; }
+    if (lista.every(x => Number(x) === Number(sesion.sede))) return true;
+    sendJson(res, 403, { error: "Eso pertenece a otra sede" });
     return false;
   };
 
@@ -353,8 +368,17 @@ export async function handleApiRequest(req, res) {
     if (!permite("abrirAtencion")) return true;
     try {
       const body = await leerJson(req);
-      const atencionId = await abrirAtencion(body);
-      broadcastEvent("atencion_abierta", { id: atencionId, ...body });
+      const sede = Number(sesion.sede);
+      if (body.mesaId && !enMiSede(await sedeDeMesa(body.mesaId))) return true;
+      await exigirSedeOperativa(sede);
+      const comensales = body.comensales ? Math.min(Math.max(parseInt(body.comensales, 10) || 1, 1), 60) : null;
+      const nombreRef = body.nombreRef ? String(body.nombreRef).trim().slice(0, 40) : null;
+      if (!body.mesaId && !nombreRef) { sendJson(res, 400, { error: "Dato inválido: indica la mesa o el nombre del pedido para llevar" }); return true; }
+      const atencionId = await abrirAtencion({
+        mesaId: body.mesaId || null, sede, comensales, nombreRef,
+        mozoId: sesion.rol === "MOZO" ? sesion.id : (Number(body.mozoId) || sesion.id),
+      });
+      broadcastEvent("atencion_abierta");
       sendJson(res, 201, { ok: true, id: atencionId });
     } catch (err) {
       sendError(res, err);
@@ -369,7 +393,11 @@ export async function handleApiRequest(req, res) {
       const parts = ruta.split("/");
       const atencionId = parseInt(parts[3], 10);
       const body = await leerJson(req);
-      const resultado = await agregarComanda({ atencionId, lineas: body.lineas, usuarioId: sesion.id, envioId: body.envioId });
+      const sede = await sedeDeAtencion(atencionId);
+      if (!enMiSede(sede)) return true;
+      await exigirSedeOperativa(sede);
+      const lineas = await validarLineas(sede, body.lineas);
+      const resultado = await agregarComanda({ atencionId, lineas, usuarioId: sesion.id, envioId: body.envioId });
       if (!resultado) {
         sendJson(res, 404, { error: "Cuenta no encontrada" });
         return true;
@@ -388,6 +416,8 @@ export async function handleApiRequest(req, res) {
     if (!permite("moverItems")) return true;
     try {
       const { ids, nuevoEstado } = await leerJson(req);
+      if (!Array.isArray(ids) || !ids.length) { sendJson(res, 400, { error: "Indica los ítems" }); return true; }
+      if (!enMiSede(await sedesDeItems(ids))) return true;
       const movidos = await moverItems({ ids, nuevoEstado });
       if (movidos.length) broadcastEvent("items_actualizados", { ids: movidos, nuevoEstado });
       sendJson(res, 200, { ok: true, movidos, ignorados: (ids || []).length - movidos.length });
@@ -402,6 +432,7 @@ export async function handleApiRequest(req, res) {
     if (!permite("anular")) return true;
     try {
       const { id, motivo } = await leerJson(req);
+      if (!enMiSede(await sedesDeItems([id]))) return true;
       await anularItem({ id, motivo, usuario: sesion.nombre });
       broadcastEvent("item_anulado", { id, motivo });
       sendJson(res, 200, { ok: true });
@@ -421,6 +452,7 @@ export async function handleApiRequest(req, res) {
         sendJson(res, 400, { error: "Indica qué ítems cancelar" });
         return true;
       }
+      if (!enMiSede(await sedesDeItems(ids))) return true;
       const resultado = await cancelarItems({ ids, motivo, usuario: sesion.nombre, rol: sesion.rol });
       broadcastEvent("notificacion", resultado);
       sendJson(res, 200, { ok: true, ...resultado });
@@ -436,6 +468,7 @@ export async function handleApiRequest(req, res) {
     try {
       const id = parseInt(ruta.split("/")[3], 10);
       const { accion } = await leerJson(req);
+      if (!enMiSede(await sedeDeNotificacion(id))) return true;
       const r = await resolverNotificacion({ id, accion, usuario: sesion.nombre });
       broadcastEvent("notificacion", { id, estado: r.estado });
       sendJson(res, 200, r);
@@ -451,6 +484,8 @@ export async function handleApiRequest(req, res) {
     if (!permite("precios")) return true;
     try {
       const { precios } = await leerJson(req);
+      if (!Array.isArray(precios) || !precios.length) { sendJson(res, 400, { error: "Indica los precios" }); return true; }
+      if (!enMiSede(await sedesDeItems(precios.map(p => p.id)))) return true;
       await asignarPrecios({ precios, usuario: sesion.nombre });
       broadcastEvent("precios_asignados", { precios });
       sendJson(res, 200, { ok: true });
@@ -465,6 +500,7 @@ export async function handleApiRequest(req, res) {
     if (!permite("cobrar")) return true;
     try {
       const body = await leerJson(req);
+      if (!enMiSede(await sedeDeAtencion(body.atencionId))) return true;
       const cp = await emitirComprobante({ ...body, usuarioId: sesion.id });
       broadcastEvent("comprobante_emitido", cp);
       sendJson(res, 201, { ok: true, comprobante: cp });
@@ -482,11 +518,11 @@ export async function handleApiRequest(req, res) {
     try {
       const body = await leerJson(req);
       if (ruta === "/api/caja/cerrar") {
-        const cierre = await cerrarCaja({ sede: body.sede, contado: body.contado, observacion: body.observacion, usuario: sesion.nombre });
+        const cierre = await cerrarCaja({ sede: sesion.sede, contado: body.contado, observacion: body.observacion, usuario: sesion.nombre });
         broadcastEvent("caja_actualizada", { sede: cierre.sede, abierta: false });
         sendJson(res, 200, { ok: true, cierre });
       } else {
-        const jornada = await abrirCaja({ sede: body.sede, inicial: body.inicial, usuario: sesion.nombre });
+        const jornada = await abrirCaja({ sede: sesion.sede, inicial: body.inicial, usuario: sesion.nombre });
         broadcastEvent("caja_actualizada", { sede: jornada.sede, abierta: true });
         sendJson(res, 201, { ok: true, jornada });
       }
@@ -510,7 +546,7 @@ export async function handleApiRequest(req, res) {
           sendJson(res, 403, { error: "Cocina solo puede registrar ingresos de mercadería" });
           return true;
         }
-        const r = await moverInsumo({ insumoId: Number(mMov[1]), sede: body.sede, tipo: body.tipo, cantidad: body.cantidad, detalle: body.detalle, usuario: sesion.nombre });
+        const r = await moverInsumo({ insumoId: Number(mMov[1]), sede: sesion.sede, tipo: body.tipo, cantidad: body.cantidad, detalle: body.detalle, usuario: sesion.nombre });
         broadcastEvent("insumos_actualizados", r);
         sendJson(res, 200, { ok: true, ...r });
       } else if (mRec) {
@@ -526,6 +562,19 @@ export async function handleApiRequest(req, res) {
       if (/^Dato inválido/.test(err.message)) sendJson(res, 400, { error: err.message });
       else sendError(res, err);
     }
+    return true;
+  }
+
+  // 11d. Activar o desactivar un insumo solo en la sede propia
+  const mInsSede = ruta.match(/^\/api\/insumos\/(\d+)\/sede$/);
+  if (mInsSede && metodo === "POST") {
+    if (!permite("insumos")) return true;
+    try {
+      const { activo } = await leerJson(req);
+      const r = await cambiarInsumoSede({ id: Number(mInsSede[1]), sede: sesion.sede, activo: activo !== false, usuario: sesion.nombre });
+      broadcastEvent("insumos_actualizados");
+      sendJson(res, 200, { ok: true, ...r });
+    } catch (err) { sendError(res, err); }
     return true;
   }
 
@@ -551,7 +600,7 @@ export async function handleApiRequest(req, res) {
     try {
       const id = parseInt(ruta.split("/")[3], 10);
       const { estado } = await leerJson(req);
-      const p = await cambiarEstadoProducto({ id, estado, usuario: sesion.nombre });
+      const p = await cambiarEstadoProductoSede({ id, sede: sesion.sede, estado, usuario: sesion.nombre });
       if (!p) {
         sendJson(res, 404, { error: "Producto no disponible" });
         return true;
@@ -581,7 +630,6 @@ export async function handleApiRequest(req, res) {
   // 13. Reiniciar Datos
   if (ruta === "/api/reset" && metodo === "POST") {
     if (esProduccion) {
-      // Borraría ventas y comprobantes reales: en producción no existe
       sendJson(res, 404, { error: "No disponible en producción" });
       return true;
     }
@@ -601,6 +649,7 @@ export async function handleApiRequest(req, res) {
     if (!permite("verAuditoria")) return true;
     try {
       const r = await buscarAuditoria({
+        sede: sesion.sede,
         desde: url.searchParams.get("desde"),
         hasta: url.searchParams.get("hasta"),
         q: url.searchParams.get("q")
@@ -627,7 +676,54 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  // 15. Cuentas del personal. Nadie escribe la contraseña de otro: se generan códigos de un solo uso.
+  // 14b. El mozo libera una mesa que se ocupó y no tiene pedidos
+  const mLib = ruta.match(/^\/api\/atenciones\/(\d+)\/liberar$/);
+  if (mLib && metodo === "POST") {
+    if (!permite("liberarMesa")) return true;
+    try {
+      const id = Number(mLib[1]);
+      if (!enMiSede(await sedeDeAtencion(id))) return true;
+      const r = await liberarMesa({ atencionId: id, usuario: sesion.nombre });
+      broadcastEvent("atencion_cerrada");
+      sendJson(res, 200, r);
+    } catch (err) { sendError(res, err); }
+    return true;
+  }
+
+  // 14b2. Comprobantes por rango de fechas (comprobantes y reportes)
+  if (ruta === "/api/comprobantes" && metodo === "GET") {
+    if (!permite("verAuditoria")) return true;
+    try {
+      const comprobantes = await listarComprobantes({ sede: sesion.sede, desde: url.searchParams.get("desde"), hasta: url.searchParams.get("hasta") });
+      sendJson(res, 200, { ok: true, comprobantes });
+    } catch (err) { sendError(res, err); }
+    return true;
+  }
+
+  // 14c. Historial de pedidos con filtros (el superadmin elige la sede)
+  if (ruta === "/api/pedidos" && metodo === "GET") {
+    if (!permite("verPedidos")) return true;
+    try {
+      const sede = sesion.rol === "SUPERADMIN" ? Number(url.searchParams.get("sede")) || 1 : sesion.sede;
+      const r = await listarPedidos({
+        sede, desde: url.searchParams.get("desde"), hasta: url.searchParams.get("hasta"),
+        q: url.searchParams.get("q"), estado: url.searchParams.get("estado"), mozo: url.searchParams.get("mozo"),
+      });
+      sendJson(res, 200, { ok: true, ...r });
+    } catch (err) { sendError(res, err); }
+    return true;
+  }
+  const mPed = ruta.match(/^\/api\/pedidos\/(\d+)$/);
+  if (mPed && metodo === "GET") {
+    if (!permite("verPedidos")) return true;
+    try {
+      const sede = sesion.rol === "SUPERADMIN" ? await sedeDeAtencion(Number(mPed[1])) : sesion.sede;
+      sendJson(res, 200, { ok: true, ...(await detallePedido({ id: Number(mPed[1]), sede })) });
+    } catch (err) { sendError(res, err); }
+    return true;
+  }
+
+  // 15. Cuentas del personal
   if (ruta === "/api/cuentas" && metodo === "GET") {
     if (!permite("usuarios")) return true;
     try {
@@ -651,7 +747,6 @@ export async function handleApiRequest(req, res) {
       } else {
         const r = await crearCuenta(sesion, body, { ip });
         broadcastEvent("usuario_actualizado");
-        // El código viaja solo en esta respuesta; en la base queda su hash
         sendJson(res, 201, { ok: true, user: r.usuario, codigo: r.codigo, expira: r.expira });
       }
     } catch (err) { sendError(res, err); }
@@ -683,7 +778,7 @@ export async function handleApiRequest(req, res) {
         sendJson(res, 400, { error: "No puedes eliminar tu propia cuenta" });
         return true;
       }
-      // Baja lógica: la cuenta se desactiva y sus sesiones se cierran; el historial queda intacto
+      // Baja lógica: se desactiva y se cierran sus sesiones
       const u = await editarCuenta(sesion, id, { activo: false }, { ip });
       broadcastEvent("usuario_eliminado");
       sendJson(res, 200, { ok: true, id, accion: "DESACTIVADO", user: u.user });
@@ -691,7 +786,7 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  // 16. Mi cuenta: cambiar la contraseña propia sabiendo la actual
+  // 16. Cambiar la contraseña propia
   if (ruta === "/api/auth/cambiar" && metodo === "POST") {
     if (!permite("miCuenta")) return true;
     if (limitar(res, "cambio:" + sesion.id, { max: 10, ventanaMs: 15 * 60_000 })) return true;
@@ -703,16 +798,16 @@ export async function handleApiRequest(req, res) {
     return true;
   }
 
-  // 17. Panel del superadministrador (plataforma, no operación)
+  // 17. Panel del superadministrador
   if (ruta.startsWith("/api/super/")) {
     if (!permite("plataforma")) return true;
     try {
       if (ruta === "/api/super/estado" && metodo === "GET") {
-        const [sedes, cuentas, resumen, sesiones, seguridad, tema, auditoria] = await Promise.all([
-          listarSedes(), listarCuentas(sesion), resumenCuentas(), listarSesiones(), obtenerSeguridad(), obtenerTema(), auditoriaPlataforma(150)
+        const [sedes, cuentas, resumen, sesiones, seguridad, tema, auditoria, operacion] = await Promise.all([
+          listarSedes(), listarCuentas(sesion), resumenCuentas(), listarSesiones(), obtenerSeguridad(), obtenerTema(), auditoriaPlataforma(150), resumenOperacion()
         ]);
         sendJson(res, 200, { ok: true, s: {
-          sedes, cuentas, resumen, sesiones, seguridad, tema, auditoria,
+          sedes, cuentas, resumen, sesiones, seguridad, tema, auditoria, operacion,
           sistema: {
             postgres: isPostgres, entorno: esProduccion ? "producción" : "desarrollo",
             node: process.version, arranque: ARRANQUE, version: "3.0.0"
@@ -728,6 +823,20 @@ export async function handleApiRequest(req, res) {
       }
       if (ruta === "/api/super/seguridad" && metodo === "POST") {
         sendJson(res, 200, { ok: true, seguridad: await guardarSeguridad(sesion, await leerJson(req)) });
+        return true;
+      }
+      if (ruta === "/api/super/sedes" && metodo === "POST") {
+        const sede = await crearSede(sesion, await leerJson(req));
+        broadcastEvent("sede_actualizada");
+        sendJson(res, 201, { ok: true, sede });
+        return true;
+      }
+      const mSedeEst = ruta.match(/^\/api\/super\/sedes\/(\d+)\/estado$/);
+      if (mSedeEst && metodo === "POST") {
+        const { activa } = await leerJson(req);
+        const sede = await cambiarEstadoSede(sesion, Number(mSedeEst[1]), activa !== false);
+        broadcastEvent("sede_actualizada");
+        sendJson(res, 200, { ok: true, sede });
         return true;
       }
       const mSede = ruta.match(/^\/api\/super\/sedes\/(\d+)$/);

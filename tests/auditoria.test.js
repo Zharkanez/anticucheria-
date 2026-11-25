@@ -35,9 +35,9 @@ test.describe("Auditoría por fechas", async () => {
     base = `http://127.0.0.1:${server.address().port}`;
     const ahora = Date.now();
     db.memState.auditoria.push(
-      { id: 9001, usuario: "Carlos", accion: "Ítem anulado", detalle: "Mesa 04 · Rachi", cuando: ahora - 3 * DIA },
-      { id: 9002, usuario: "Ana", accion: "Precio asignado", detalle: "Mesa 07", cuando: ahora - 1 * DIA },
-      { id: 9003, usuario: "Carlos", accion: "Pedido cancelado", detalle: "Mesa 02", cuando: ahora }
+      { id: 9001, usuario: "Carlos", accion: "Ítem anulado", detalle: "Mesa 04 · Rachi", cuando: ahora - 3 * DIA, sede: 1 },
+      { id: 9002, usuario: "Ana", accion: "Precio asignado", detalle: "Mesa 07", cuando: ahora - 1 * DIA, sede: 1 },
+      { id: 9003, usuario: "Carlos", accion: "Pedido cancelado", detalle: "Mesa 02", cuando: ahora, sede: 1 }
     );
   });
   test.after(() => server.close());

@@ -82,7 +82,7 @@ Los tres módulos son independientes: puedes tocar el CSS de la landing sin ries
 |---|---|
 | `npm start` | Levanta el servidor en modo producción |
 | `npm run dev` | Levanta el servidor de desarrollo en el puerto 5173 |
-| `npm test` | Corre las 125 pruebas automatizadas (dominio, datos, API, seguridad, cuentas, caja, insumos…) |
+| `npm test` | Corre las 135 pruebas automatizadas (dominio, datos, API, seguridad, cuentas, caja, insumos…) |
 | `npm run superadmin -- recuperar <usuario>` | Genera un código de recuperación para un superadmin (requiere `DATABASE_URL`) |
 | `npm run build` | Genera `dist/` con cada página en **un solo archivo** |
 | `npm run db:up` | Levanta PostgreSQL local con Docker |
@@ -155,10 +155,20 @@ Entras con usuario y contraseña. Las contraseñas se guardan con **Argon2id** y
 
 | Rol | Qué hace | Qué NO ve |
 |---|---|---|
-| **Superadministrador** | Instala la plataforma, crea administradores, sedes, colores, política de seguridad, sesiones abiertas, auditoría de seguridad | Mesas, caja, ventas, carta |
-| **Administrador** | Operación diaria de las dos sedes: caja, cobros, carta, insumos, reportes, personal (mozos y cocina) | Cuentas de administración, configuración de la plataforma |
-| **Mozo** | Mesas y pedidos de **su** sede | Ventas, clientes, auditoría, otras sedes |
-| **Cocina** | Pantalla de pedidos de **su** sede, ingreso de insumos | Ventas, clientes, auditoría, otras sedes |
+| **Superadministrador** | Crea administradores (uno por sede), agrega o desactiva sedes, ve **en vivo** las dos sedes y su historial de pedidos (solo lectura), colores, política de seguridad, sesiones abiertas | No opera: no toma pedidos, no cobra, no abre caja |
+| **Administrador** | Operación diaria de **su** sede: caja, cobros, carta, insumos, historial de pedidos, comprobantes, reportes, personal | La otra sede, cuentas de administración, configuración de la plataforma |
+| **Mozo** | Mesas y pedidos de **su** sede (con la caja abierta), pedidos fuera de carta con precio, liberar una mesa sin pedidos | Ventas, clientes, auditoría, otras sedes |
+| **Cocina** | Pantalla de pedidos de **su** sede y botón de agotados | Ventas, clientes, auditoría, insumos, otras sedes |
+
+### Operación por sede
+
+- **Código de pedido:** cada cuenta recibe un código único `SP-261125-0007` (sede · fecha de Lima · correlativo del día). Aparece en la mesa, en el historial, en los comprobantes y en la vista en vivo.
+- **Caja cerrada:** sin caja abierta no se pueden abrir mesas ni enviar pedidos.
+- **Agotar o desactivar** un plato o un insumo afecta solo a la sede de quien lo hace. Precio, foto y receta son de la carta común.
+- **Historial de pedidos** (pestaña *Pedidos*): filtros por fecha, estado, mozo y texto (código, mesa, plato), con el detalle de cada ronda.
+- **Comprobantes y reportes** se consultan al servidor por rango de fechas.
+- **Sedes:** el superadmin crea una sede con su código, zonas y mesas (las series de boleta y factura se asignan solas). Una sede se **desactiva**, no se borra: exige caja cerrada y ninguna cuenta abierta, y su personal pierde el acceso hasta reactivarla.
+- **Hora:** todo se muestra y se guarda con la hora de Lima.
 
 ### Contraseñas: nadie escribe la de otro
 
@@ -179,7 +189,8 @@ Con `NODE_ENV=production` **no se crean usuarios de prueba**. Al abrir `sistema.
 | Usuario | Contraseña | Rol | Sede |
 |---|---|---|---|
 | `super` | `super` | Superadministrador | Plataforma |
-| `admin` | `admin` | Administración — ve y cambia entre las dos sedes | Ambas |
+| `admin` | `admin` | Administración | Sáenz Peña |
+| `admin2` | `admin2` | Administración | Fernandini |
 | `mozo1` / `mozo2` | igual al usuario | Mozo | Sáenz Peña |
 | `cocina1` | `cocina1` | Cocina | Sáenz Peña |
 | `mozo3` | `mozo3` | Mozo | Fernandini |
@@ -193,6 +204,7 @@ Con `NODE_ENV=production` **no se crean usuarios de prueba**. Al abrir `sistema.
 | `SETUP_TOKEN` | Código de la configuración inicial (si falta, se imprime uno en el log) |
 | `TRUST_PROXY=1` | Detrás de Railway/Render: usa la IP real para el límite de intentos |
 | `DB_SSL_CA` | Opcional: certificado de la base para verificar TLS |
+| `SEMBRAR_HISTORIAL` | `1` carga semanas de pedidos y ventas en una base **sin ventas** (también en producción). `0` lo desactiva en desarrollo |
 
 Ya no hay rol de Caja: caja y administración son la misma persona, así que cobrar, ver comprobantes y administrar la carta viven todos dentro de **Admin**.
 
@@ -242,6 +254,7 @@ Lo que antes figuraba como pendiente para producción ya está hecho:
 5. ✅ Buscador de clientes con autocompletado al cobrar
 6. ✅ Despliegue listo (Railway, Render, Docker) y cola sin conexión en la tablet
 7. ✅ Tercera versión: superadministrador, códigos de un solo uso, sesiones revocables, esquema único con reglas en la base (ver `SEGURIDAD.md`)
+8. ✅ Cuarta versión: operación por sede, código único de pedido, historial de pedidos, sedes administrables, vista en vivo para el superadmin, hora de Lima
 
 Fuera de alcance por decisión: facturación electrónica con SUNAT (los comprobantes son internos).
 
