@@ -516,3 +516,11 @@ tbody tr{transition:background .18s}
 .pv-card{background:#fff; border:1px solid rgba(0,0,0,.08); border-radius:4px; padding:10px 12px; margin-bottom:12px}
 .pv-card b{display:block; font-family:"Alfa Slab One",serif; font-weight:400; font-size:22px}
 @media print{.top,.tabs,#toasts{display:none!important}}
+
+/* ══════════ v4 · Pedidos con código, sedes y vista en vivo ══════════ */
+.cod-ped{font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:.82em; letter-spacing:.02em; color:var(--tinta-2); font-weight:600}
+h2 .cod-ped{font-size:15px; vertical-align:middle; margin-left:8px; padding:2px 8px; border:1px solid var(--linea-2); border-radius:4px}
+.fila-dato{display:flex; justify-content:space-between; gap:10px; padding:6px 0; border-top:1px solid var(--linea); font-size:14px}
+.card.vivo{margin-bottom:18px}
+.card.inactiva{opacity:.7; background:repeating-linear-gradient(135deg, transparent 0 12px, rgba(0,0,0,.025) 12px 24px)}
+td.num{white-space:nowrap}

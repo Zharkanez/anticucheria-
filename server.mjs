@@ -9,6 +9,9 @@ import { fileURLToPath } from "node:url";
 import { initDb, isPostgres } from "./src/db.mjs";
 import { handleApiRequest } from "./src/api.mjs";
 
+// Hora de Lima para fechas, cierres y códigos de pedido
+process.env.TZ = process.env.TZ || "America/Lima";
+
 // Cargar variables de entorno de .env si existe
 try {
   if (process.loadEnvFile) {
@@ -37,8 +40,7 @@ const TIPOS = {
   ".ico":  "image/x-icon",
 };
 
-// Iniciar conexión con la base de datos. En producción, si falla, el proceso termina:
-// es preferible que Railway/Render lo reinicie a servir datos falsos.
+// Conexión con la base de datos (en producción, si falla, el proceso termina)
 try {
   await initDb();
 } catch (err) {
@@ -48,8 +50,7 @@ try {
 
 const esProd = process.env.NODE_ENV === "production";
 
-/* Cabeceras de seguridad para TODAS las respuestas (OWASP Secure Headers).
-   CSP: solo se ejecuta JavaScript propio; nada de scripts en línea ni de terceros. */
+/* Cabeceras de seguridad para todas las respuestas */
 const CABECERAS_SEGURIDAD = {
   "Content-Security-Policy": [
     "default-src 'self'",
@@ -142,7 +143,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-// Sin "X-Powered-By" ni versión; tiempos límite contra conexiones lentas (slowloris)
+// Tiempos límite contra conexiones lentas
 server.headersTimeout = 20_000;
 server.requestTimeout = 30_000;
 

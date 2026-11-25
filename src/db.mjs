@@ -1,6 +1,12 @@
 import pg from "pg";
 import { esProduccion } from "./seguridad.mjs";
-import { migrarSeguridad } from "./migraciones.mjs";
+import { migrarSeguridad, migrarV4 } from "./migraciones.mjs";
+import { sedeSql, usuarioSql, nombreActual, contexto, fechaLima } from "./contexto.mjs";
+import { listarSedes, olvidarSedes, sedesMemIniciales, codigoPedidoMem } from "./operacion.mjs";
+import { generarHistorial, escribirHistorialPg } from "./historial.mjs";
+
+/* Las pruebas automáticas usan los datos fijos de demostración; el resto, el historial generado. */
+const conHistorial = () => !process.env.NODE_TEST_CONTEXT && process.env.SEMBRAR_HISTORIAL !== "0";
 import { autenticar, neutralizarClavesDemo, necesitaConfiguracion, prepararTokenSetup } from "./cuentas.mjs";
 
 const { Pool } = pg;
@@ -25,23 +31,23 @@ const HASHES = {
   cocina2: "$argon2id$v=19$m=19456,t=2,p=1$KILiF3szTc5xyjjjpbRe0g$I9i5uMNcku0YqJYw6X8aIBgQoSK4yWVbmLXNogsaf7o",
   cecis: "$argon2id$v=19$m=19456,t=2,p=1$Ss6Lj/SU8NzHdpcsGEyn/A$vJahE4NexybvbHMrDX2y7iU67SeUv6Z4jSuKWOPNABI",
   caja: "$argon2id$v=19$m=19456,t=2,p=1$Z4mPi7hfSuvWiF3jZT4amg$p3aP298qgYXfMwVtGGdSFkPfkAQsLfV98CFvyaKK3Lo",
-  super: "$argon2id$v=19$m=19456,t=2,p=1$7Qv6lYAXV9wOp6JsU+ZKug$KJRkzId9IHWwF+SjNXUDs7ZEVyO+4xYEu7IVKvd3SP0"
+  super: "$argon2id$v=19$m=19456,t=2,p=1$7Qv6lYAXV9wOp6JsU+ZKug$KJRkzId9IHWwF+SjNXUDs7ZEVyO+4xYEu7IVKvd3SP0",
+  admin2: "$argon2id$v=19$m=19456,t=2,p=1$qWjIAfUQWJLR/2PA3MoX2Q$TTnyrNM77Ibr3rA2TUtVsT2c/FdyUKMIxaXbem+Apiw"
 };
 
-/* ⚠ Usuarios de DEMOSTRACIÓN (clave = usuario). Solo existen en desarrollo y en el modo local.
-   En producción (NODE_ENV=production) no se siembran: la plataforma arranca vacía y pide
-   crear el primer superadministrador. */
+/* Usuarios de demostración (clave = usuario). No se crean en producción. */
 
 export const USUARIOS_BASE = [
-  { id: 1, user: "admin",  nombre: "Cecilia", rol: "ADMIN",  sede: 1, multi: true,  clave: HASHES.admin },
-  { id: 2, user: "cecis",  nombre: "Cecilia", rol: "ADMIN",  sede: 1, multi: true,  clave: HASHES.cecis },
+  { id: 1, user: "admin",  nombre: "Cecilia", rol: "ADMIN",  sede: 1, multi: false, clave: HASHES.admin },
+  { id: 2, user: "cecis",  nombre: "Cecilia", rol: "ADMIN",  sede: 1, multi: false, clave: HASHES.cecis },
   { id: 3, user: "mozo1",  nombre: "Carlos",  rol: "MOZO",   sede: 1, multi: false, clave: HASHES.mozo1 },
   { id: 4, user: "mozo2",  nombre: "Ana",     rol: "MOZO",   sede: 1, multi: false, clave: HASHES.mozo2 },
   { id: 5, user: "cocina1",nombre: "Parrilla",rol: "COCINA", sede: 1, multi: false, clave: HASHES.cocina1 },
-  { id: 6, user: "caja",   nombre: "Caja",    rol: "ADMIN",  sede: 1, multi: true,  clave: HASHES.caja },
+  { id: 6, user: "caja",   nombre: "Caja",    rol: "ADMIN",  sede: 1, multi: false, clave: HASHES.caja },
   { id: 7, user: "mozo3",  nombre: "Luis",    rol: "MOZO",   sede: 2, multi: false, clave: HASHES.mozo3 },
   { id: 8, user: "cocina2",nombre: "Parrilla",rol: "COCINA", sede: 2, multi: false, clave: HASHES.cocina2 },
-  { id: 9, user: "super",  nombre: "José",    rol: "SUPERADMIN", sede: 1, multi: true, clave: HASHES.super }
+  { id: 9, user: "super",  nombre: "José",    rol: "SUPERADMIN", sede: 1, multi: true, clave: HASHES.super },
+  { id: 10, user: "admin2", nombre: "Rosa",   rol: "ADMIN",  sede: 2, multi: false, clave: HASHES.admin2 }
 ];
 
 export const SEDES_BASE = [
@@ -138,6 +144,8 @@ export function estadoInicialCompleto() {
       multi: !!u.multi,
       clave: u.clave
     })),
+    sedes: sedesMemIniciales(),
+    correlPedido: {},
     atenciones: [],
     comprobantes: [],
     jornada: {
@@ -300,7 +308,104 @@ export function estadoInicialCompleto() {
     });
   });
 
-  return { state, seq: { at: seqAt, it: seqIt, cp: seqCp, jor: 3, ins: INSUMOS_BASE.length + 1, mov: 1 } };
+  const seq = { at: seqAt, it: seqIt, cp: seqCp, jor: 3, ins: INSUMOS_BASE.length + 1, mov: 1 };
+  if (conHistorial()) historialEnMemoria(state, seq);
+  else for (const a of state.atenciones) a.codigo = `${a.sede === 1 ? "SP" : "FE"}-${fechaLima(a.abiertaEn).slice(2).replace(/-/g, "")}-${String(a.id).padStart(4, "0")}`;
+  return { state, seq };
+}
+
+function personalPorSede(usuarios) {
+  const r = {};
+  for (const u of usuarios.filter(x => x.activo !== false)) {
+    const s = (r[u.sede] = r[u.sede] || { mozos: [], admin: null });
+    if (u.rol === "MOZO") s.mozos.push({ id: u.id, nombre: u.nombre || u.nombres });
+    if (u.rol === "ADMIN" && !s.admin) s.admin = { id: u.id, nombre: u.nombre || u.nombres };
+  }
+  return r;
+}
+
+/** Reemplaza los pedidos de demostración por semanas de operación con la jornada de hoy en curso. */
+function historialEnMemoria(state, seq) {
+  const h = generarHistorial({
+    sedes: state.sedes, mesas: state.mesas, productos: state.productos, personal: personalPorSede(state.usuarios),
+  });
+  const minObj = Object.fromEntries(state.productos.map(p => [p.id, p.min || 15]));
+  state.atenciones = h.atenciones.map(a => {
+    a.id = seq.at++;
+    for (const c of a.comandas) for (const i of c.items) {
+      i.id = seq.it++;
+      i.minObj = i.productoId ? minObj[i.productoId] : 15;
+      for (const k of ["iniciadoEn", "listoEn", "entregadoEn", "anuladoEn"]) if (i[k] === undefined) i[k] = null;
+    }
+    const { mozoNombre, ...resto } = a;
+    return resto;
+  });
+  state.comprobantes = h.comprobantes.map(c => {
+    const { atencion, cajero, ...resto } = c;
+    return { ...resto, id: seq.cp++, atencionId: atencion.id };
+  });
+  state.cierres = h.cierres.map((c, i) => ({ id: i + 1, ...c })).reverse();
+  seq.jor = h.cierres.length + 10;
+  for (const [sede, j] of Object.entries(h.jornadasHoy)) {
+    state.jornada[sede] = { id: seq.jor++, abierta: true, inicial: j.inicial, desde: j.desde };
+  }
+  state.correl = { ...h.correl };
+  state.correlFactura = { ...h.correlFactura };
+  state.correlPedido = { ...h.correlPedido };
+  const aud = [];
+  for (const c of h.cierres) {
+    aud.push({ sede: c.sede, usuario: c.cerradoPor, accion: "Caja abierta", detalle: `Monto inicial S/ ${c.inicial.toFixed(2)}`, cuando: c.desde });
+    aud.push({ sede: c.sede, usuario: c.cerradoPor, accion: "Caja cerrada", detalle: `Contado S/ ${c.contado.toFixed(2)} · esperado S/ ${c.esperado.toFixed(2)} · diferencia S/ ${c.diferencia.toFixed(2)}`, cuando: c.hasta });
+  }
+  for (const [sede, j] of Object.entries(h.jornadasHoy)) aud.push({ sede: Number(sede), usuario: j.abiertaPor, accion: "Caja abierta", detalle: `Monto inicial S/ ${j.inicial.toFixed(2)}`, cuando: j.desde });
+  for (const a of h.atenciones) for (const c of a.comandas) for (const i of c.items) {
+    if (i.estado === "ANULADO") aud.push({ sede: a.sede, usuario: a.mozoNombre, accion: "Pedido cancelado", detalle: `${a.codigo} · ${i.cant}× ${i.nombre} · ${i.motivo}`, cuando: i.anuladoEn });
+  }
+  aud.sort((x, y) => x.cuando - y.cuando);
+  state.auditoria = aud.map((a, i) => ({ id: i + 1, categoria: "OPERACION", ...a }));
+}
+
+/** En PostgreSQL: solo en una base sin ventas, fuera de producción o con SEMBRAR_HISTORIAL=1. */
+async function sembrarHistorialPg(client) {
+  if (esProduccion ? process.env.SEMBRAR_HISTORIAL !== "1" : !conHistorial()) return;
+  const ventas = await client.query("SELECT (SELECT count(*) FROM comprobante) + (SELECT count(*) FROM atencion WHERE estado = 'CERRADA') AS n");
+  if (Number(ventas.rows[0].n) > 0) return;
+  const sedes = (await client.query(`SELECT s.id, s.codigo, (SELECT serie FROM correlativo c WHERE c.sede_id = s.id AND c.tipo = 'BOLETA' LIMIT 1) AS serie FROM sede s WHERE s.activa`))
+    .rows.map(x => ({ id: Number(x.id), codigo: x.codigo, serie: x.serie || "B001" }));
+  const mesas = (await client.query("SELECT id, sede_id AS sede, numero AS num FROM mesa WHERE activa")).rows.map(m => ({ id: Number(m.id), sede: Number(m.sede), num: Number(m.num) }));
+  const productos = (await client.query("SELECT id, nombre, precio, estacion AS est FROM producto WHERE estado <> 'INACTIVO' AND precio IS NOT NULL")).rows
+    .map(p => ({ id: Number(p.id), nombre: p.nombre, precio: Number(p.precio), est: p.est }));
+  const usuarios = (await client.query("SELECT u.id, u.sede_id AS sede, u.nombres AS nombre, u.activo, r.codigo AS rol FROM usuario u JOIN rol r ON r.id = u.rol_id ORDER BY u.id")).rows
+    .map(u => ({ id: Number(u.id), sede: Number(u.sede), nombre: u.nombre, activo: u.activo, rol: u.rol }));
+  const h = generarHistorial({ sedes, mesas, productos, personal: personalPorSede(usuarios) });
+  await client.query("BEGIN");
+  try {
+    const r = await escribirHistorialPg(client, h);
+    await client.query("COMMIT");
+    console.log(`✓ [PostgreSQL] Historial cargado: ${r.atenciones} pedidos, ${r.comprobantes} comprobantes, ${r.cierres} cierres de caja.`);
+  } catch (e) {
+    await client.query("ROLLBACK");
+    console.error("No se pudo cargar el historial:", e.message);
+  }
+}
+
+/** En modo local, cada evento de auditoría toma la sede y el usuario de la petición en curso. */
+function prepararMem() {
+  const lista = memState.auditoria;
+  const pushOriginal = Array.prototype.push;
+  Object.defineProperty(lista, "push", {
+    value(...entradas) {
+      const ctx = contexto();
+      for (const e of entradas) {
+        if (e.sede === undefined) e.sede = ctx.sede ? Number(ctx.sede) : null;
+        if (e.usuarioId === undefined) e.usuarioId = ctx.usuarioId || null;
+        if (e.categoria === undefined) e.categoria = "OPERACION";
+        if (ctx.nombre && (e.usuario === "Caja" || e.usuario === "Administrador")) e.usuario = ctx.nombre;
+      }
+      return pushOriginal.apply(this, entradas);
+    },
+    writable: true, configurable: true,
+  });
 }
 
 // Inicialización de la Base de Datos
@@ -308,13 +413,13 @@ export async function initDb() {
   const dbUrl = process.env.DATABASE_URL || process.env.PG_CONNECTION_STRING;
   if (!dbUrl && !process.env.PGHOST) {
     if (esProduccion) {
-      // En producción jamás se arranca con datos en memoria y usuarios de demostración
       throw new Error("NODE_ENV=production exige DATABASE_URL. El servidor no arranca sin base de datos.");
     }
     console.log("ℹ [PostgreSQL] No se detectó DATABASE_URL. Iniciando en modo local reactivo.");
     const init = estadoInicialCompleto();
     memState = init.state;
     memState._seq = init.seq;
+    prepararMem();
     isPostgres = false;
     await despuesDeArrancar();
     return false;
@@ -322,8 +427,7 @@ export async function initDb() {
 
   try {
     const isCloud = dbUrl && (dbUrl.includes("railway.app") || dbUrl.includes("rlwy.net") || dbUrl.includes("render.com") || dbUrl.includes("neon.tech") || dbUrl.includes("supabase.co") || dbUrl.includes("sslmode=require"));
-    // TLS: con DB_SSL_CA (certificado de la base en PEM) se verifica el servidor de verdad.
-    // Sin él se cifra igual, pero sin validar el certificado (los Postgres administrados usan certificados propios).
+    // TLS: con DB_SSL_CA se valida el certificado del servidor
     let ssl = false;
     if (process.env.DB_SSL_CA) ssl = { ca: process.env.DB_SSL_CA.replace(/\\n/g, "\n"), rejectUnauthorized: true };
     else if (isCloud) ssl = { rejectUnauthorized: false };
@@ -534,7 +638,6 @@ export async function initDb() {
         await client.query("INSERT INTO rol (id, codigo, nombre) VALUES ($1, $2, $3)", [r.id, r.codigo, r.nombre]);
       }
       if (!esProduccion) {
-        // Solo en desarrollo: cuentas de demostración para probar cada rol
         const ROL = { ADMIN: 1, CAJA: 2, MOZO: 3, COCINA: 4, SUPERADMIN: 5 };
         for (const u of USUARIOS_BASE) {
           await client.query(
@@ -652,14 +755,15 @@ export async function initDb() {
       console.log("✓ [PostgreSQL] Insumos y recetas sembrados.");
     }
 
-    // Tercera versión: seguridad (superadmin, códigos de un solo uso, sesiones revocables, reglas en la BD)
     await migrarSeguridad(client);
+    await migrarV4(client);
+    await sembrarHistorialPg(client);
 
     // Asegurar que exista al menos un evento en la tabla de auditoría
     const checkAud = await client.query("SELECT COUNT(*) FROM auditoria");
     if (parseInt(checkAud.rows[0].count, 10) === 0) {
       await client.query(
-        "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
+        `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, $2, $3, now())`,
         ["Sistema", "Inicio de sistema", "Carga inicial de configuración y carta en PostgreSQL"]
       );
     }
@@ -683,15 +787,17 @@ export async function initDb() {
 
     client.release();
     isPostgres = true;
+    olvidarSedes();
     await despuesDeArrancar();
     return true;
   } catch (err) {
     console.error("⚠ [PostgreSQL] Error al conectar con la base de datos:", err.message);
-    if (esProduccion) throw err; // en producción no hay "modo respaldo": mejor no arrancar que arrancar con datos falsos
+    if (esProduccion) throw err;
     console.log("ℹ Activando motor de respaldo en memoria para garantizar disponibilidad continua.");
     const init = estadoInicialCompleto();
     memState = init.state;
     memState._seq = init.seq;
+    prepararMem();
     isPostgres = false;
     return false;
   }
@@ -737,16 +843,16 @@ export async function liberarMesasVencidas(ahora = Date.now()) {
            (SELECT MAX(c.creado_en) FROM comanda c WHERE c.atencion_id = a.id),
            (SELECT MAX(i.anulado_en) FROM comanda c JOIN comanda_item i ON i.comanda_id = c.id WHERE c.atencion_id = a.id)
          ) < to_timestamp($1 / 1000.0)
-       RETURNING id, mesa_id`,
+       RETURNING id, mesa_id, sede_id, codigo`,
       [limite]
     );
-    liberadas = res.rows.map(r => ({ id: Number(r.id), mesaId: Number(r.mesa_id) }));
+    liberadas = res.rows.map(r => ({ id: Number(r.id), mesaId: Number(r.mesa_id), sede: Number(r.sede_id), codigo: r.codigo }));
   } else if (memState) {
     for (const a of memState.atenciones) {
       if (a.mesaId && a.estado === "ABIERTA" && !tienePedidosVivosMem(a) && ultimaActividadMem(a) < limite) {
         a.estado = "ANULADA";
         a.cerradaEn = ahora;
-        liberadas.push({ id: a.id, mesaId: a.mesaId });
+        liberadas.push({ id: a.id, mesaId: a.mesaId, sede: a.sede, codigo: a.codigo });
       }
     }
   }
@@ -755,8 +861,9 @@ export async function liberarMesasVencidas(ahora = Date.now()) {
     try {
       await registrarAuditoria({
         usuario: "Sistema",
+        sede: l.sede,
         accion: "Mesa liberada automáticamente",
-        detalle: `Atención #${l.id} (mesa id ${l.mesaId}) estuvo 20 minutos ocupada sin pedidos`
+        detalle: `Pedido ${l.codigo || "#" + l.id} estuvo 20 minutos sin pedidos`
       });
     } catch (e) { /* la auditoría no debe impedir liberar la mesa */ }
   }
@@ -1006,18 +1113,21 @@ export async function getEstado(sedeFiltro = null) {
     const client = await pool.connect();
 
     const mesasRes = await client.query("SELECT id, sede_id as sede, numero as num, zona, capacidad as cap FROM mesa WHERE activa = true ORDER BY sede_id, numero");
+    const porSedeRes = await client.query("SELECT producto_id, sede_id, estado FROM producto_sede");
     const catsRes = await client.query("SELECT id, nombre, orden FROM categoria WHERE activa = true ORDER BY orden");
     const prodsRes = await client.query("SELECT id, categoria_id as cat, nombre, descripcion_corta as desc, precio, estacion as est, estado, imagen_url as img FROM producto ORDER BY id");
-    const atencionesRes = await client.query("SELECT id, sede_id as sede, mesa_id as \"mesaId\", nombre_referencia as \"nombreRef\", mozo_id as \"mozoId\", comensales, estado, EXTRACT(EPOCH FROM abierta_en)*1000 as \"abiertaEn\", EXTRACT(EPOCH FROM cerrada_en)*1000 as \"cerradaEn\" FROM atencion WHERE estado IN ('ABIERTA', 'POR_COBRAR') ORDER BY id");
-    const comandasRes = await client.query("SELECT id, atencion_id as \"atencionId\", numero as n, usuario_id as \"usuarioId\", EXTRACT(EPOCH FROM creado_en)*1000 as \"creadaEn\" FROM comanda ORDER BY id");
-    const itemsRes = await client.query("SELECT id, comanda_id as \"comandaId\", producto_id as \"productoId\", descripcion_libre as libre, nombre_snapshot as nombre, precio_unitario as precio, precio_definido as \"precioDef\", cantidad as cant, observacion as obs, estacion as est, estado, EXTRACT(EPOCH FROM creado_en)*1000 as \"creadoEn\", EXTRACT(EPOCH FROM listo_en)*1000 as \"listoEn\", EXTRACT(EPOCH FROM iniciado_en)*1000 as \"iniciadoEn\", EXTRACT(EPOCH FROM entregado_en)*1000 as \"entregadoEn\", EXTRACT(EPOCH FROM anulado_en)*1000 as \"anuladoEn\", motivo_anulacion as motivo FROM comanda_item ORDER BY id");
+    const atencionesRes = await client.query("SELECT id, codigo, sede_id as sede, mesa_id as \"mesaId\", nombre_referencia as \"nombreRef\", mozo_id as \"mozoId\", comensales, estado, EXTRACT(EPOCH FROM abierta_en)*1000 as \"abiertaEn\", EXTRACT(EPOCH FROM cerrada_en)*1000 as \"cerradaEn\" FROM atencion WHERE estado IN ('ABIERTA', 'POR_COBRAR') ORDER BY id");
+    const vivas = atencionesRes.rows.map(a => Number(a.id));
+    const comandasRes = await client.query("SELECT id, atencion_id as \"atencionId\", numero as n, usuario_id as \"usuarioId\", EXTRACT(EPOCH FROM creado_en)*1000 as \"creadaEn\" FROM comanda WHERE atencion_id = ANY($1::bigint[]) ORDER BY id", [vivas]);
+    const idsComanda = comandasRes.rows.map(c => Number(c.id));
+    const itemsRes = await client.query("SELECT id, comanda_id as \"comandaId\", producto_id as \"productoId\", descripcion_libre as libre, nombre_snapshot as nombre, precio_unitario as precio, precio_definido as \"precioDef\", cantidad as cant, observacion as obs, estacion as est, estado, EXTRACT(EPOCH FROM creado_en)*1000 as \"creadoEn\", EXTRACT(EPOCH FROM listo_en)*1000 as \"listoEn\", EXTRACT(EPOCH FROM iniciado_en)*1000 as \"iniciadoEn\", EXTRACT(EPOCH FROM entregado_en)*1000 as \"entregadoEn\", EXTRACT(EPOCH FROM anulado_en)*1000 as \"anuladoEn\", motivo_anulacion as motivo FROM comanda_item WHERE comanda_id = ANY($1::bigint[]) ORDER BY id", [idsComanda]);
     const compRes = await client.query("SELECT id, sede_id as sede, atencion_id as \"atencionId\", tipo, serie, numero, cliente_nombre as \"clienteNombre\", cliente_tipo_doc as \"clienteTipo\", cliente_doc as \"clienteNum\", base_imponible as base, igv, total, EXTRACT(EPOCH FROM emitido_en)*1000 as \"emitidoEn\", detalles, pagos FROM comprobante ORDER BY id DESC LIMIT 200");
     const corrRes = await client.query("SELECT sede_id, ultimo_numero FROM correlativo WHERE tipo = 'BOLETA'");
     // Los 200 movimientos MÁS RECIENTES (antes se cargaban los 200 más antiguos y lo nuevo no aparecía)
-    const audRes = await client.query("SELECT * FROM (SELECT id, usuario, accion, detalle, EXTRACT(EPOCH FROM cuando)*1000 as cuando FROM auditoria ORDER BY id DESC LIMIT 200) t ORDER BY id ASC");
+    const audRes = await client.query("SELECT * FROM (SELECT id, sede_id, usuario, accion, detalle, EXTRACT(EPOCH FROM cuando)*1000 as cuando FROM auditoria WHERE categoria = 'OPERACION' ORDER BY id DESC LIMIT 300) t ORDER BY id ASC");
     const usuariosRes = await client.query(`
       SELECT u.id, u.sede_id as sede, r.codigo as rol, u.nombres, u.apellidos, u.username as user, u.activo,
-             (r.codigo = 'ADMIN' OR r.codigo = 'CAJA') as multi,
+             (r.codigo = 'SUPERADMIN') as multi,
              EXTRACT(EPOCH FROM u.creado_en)*1000 as "creadoEn"
       FROM usuario u
       JOIN rol r ON r.id = u.rol_id
@@ -1027,6 +1137,8 @@ export async function getEstado(sedeFiltro = null) {
     client.release();
     const notificaciones = await listarNotificaciones();
     const vendidos = await vendidosPorProducto();
+    const porSede = {};
+    for (const f of porSedeRes.rows) (porSede[Number(f.producto_id)] = porSede[Number(f.producto_id)] || {})[Number(f.sede_id)] = f.estado;
 
     // Mapear comandas e items a atenciones
     const itemsPorComanda = {};
@@ -1074,6 +1186,7 @@ export async function getEstado(sedeFiltro = null) {
       const aid = Number(a.id);
       return {
         id: aid,
+        codigo: a.codigo,
         sede: Number(a.sede),
         mesaId: a.mesaId ? Number(a.mesaId) : null,
         nombreRef: a.nombreRef,
@@ -1130,6 +1243,7 @@ export async function getEstado(sedeFiltro = null) {
         estado: p.estado,
         img: p.img,
         min: p.min ? Number(p.min) : 15,
+        porSede: porSede[Number(p.id)] || {},
         vendidos: vendidos[Number(p.id)] || 0
       })),
       atenciones,
@@ -1139,6 +1253,7 @@ export async function getEstado(sedeFiltro = null) {
       correl,
       auditoria: audRes.rows.map(a => ({
         id: Number(a.id),
+        sede: a.sede_id ? Number(a.sede_id) : null,
         usuario: a.usuario,
         accion: a.accion,
         detalle: a.detalle,
@@ -1160,17 +1275,11 @@ export async function getEstado(sedeFiltro = null) {
     };
   } catch (err) {
     console.error("Error en getEstado de Postgres:", err.message);
-    if (esProduccion) throw err;
-    if (!memState) {
-      const init = estadoInicialCompleto();
-      memState = init.state;
-      memState._seq = init.seq;
-    }
-    return { ...memState, isPostgres: false };
+    throw err;
   }
 }
 
-// Verificación de credenciales (la lógica completa vive en src/cuentas.mjs)
+// Verificación de credenciales
 export async function autenticarUsuario(username, password) {
   const r = await autenticar(username, password);
   return r.ok ? r.usuario : null;
@@ -1217,8 +1326,16 @@ export async function abrirAtencion({ mesaId, mozoId, comensales, nombreRef, sed
     const client = await pool.connect();
     try {
       const res = await client.query(
-        `INSERT INTO atencion (sede_id, mesa_id, nombre_referencia, mozo_id, comensales, estado, abierta_en)
-         VALUES ($1, $2, $3, $4, $5, 'ABIERTA', now())
+        `WITH c AS (
+           INSERT INTO correlativo_pedido (sede_id, fecha, ultimo)
+           VALUES ($1, (now() AT TIME ZONE 'America/Lima')::date, 1)
+           ON CONFLICT (sede_id, fecha) DO UPDATE SET ultimo = correlativo_pedido.ultimo + 1
+           RETURNING fecha, ultimo
+         )
+         INSERT INTO atencion (sede_id, mesa_id, nombre_referencia, mozo_id, comensales, estado, abierta_en, codigo)
+         SELECT $1, $2, $3, $4, $5, 'ABIERTA', now(),
+                (SELECT codigo FROM sede WHERE id = $1) || '-' || to_char(c.fecha, 'YYMMDD') || '-' || lpad(c.ultimo::text, 4, '0')
+         FROM c
          RETURNING id`,
         [sede, mesaId || null, nombreRef || null, mozoId, comensales || null]
       );
@@ -1230,6 +1347,7 @@ export async function abrirAtencion({ mesaId, mozoId, comensales, nombreRef, sed
     const id = memState._seq.at++;
     const a = {
       id,
+      codigo: codigoPedidoMem(sede || 1),
       sede: sede || 1,
       mesaId: mesaId || null,
       nombreRef: nombreRef || null,
@@ -1276,9 +1394,9 @@ export async function agregarComanda({ atencionId, lineas, usuarioId, envioId })
       const comandaId = comRes.rows[0].id;
 
       for (const l of lineas) {
-        let precio = l.precio;
-        let precioDef = l.precioDef !== undefined ? l.precioDef : !!precio;
-        let nombre = l.nombre;
+        let precio = l.pid ? null : (l.precio ?? null);
+        let precioDef = !l.pid && precio !== null;
+        let nombre = l.nombre || l.libre;
         let est = l.est || "PARRILLA";
 
         if (l.pid) {
@@ -1334,8 +1452,8 @@ export async function agregarComanda({ atencionId, lineas, usuarioId, envioId })
         productoId: p ? p.id : null,
         libre: l.libre || null,
         nombre: p ? p.nombre : l.libre,
-        precio: p ? p.precio : null,
-        precioDef: !!p,
+        precio: p ? p.precio : (l.precio ?? null),
+        precioDef: p ? true : (l.precio !== undefined && l.precio !== null),
         cant: l.cant,
         obs: l.obs || null,
         est: p ? p.est : "PARRILLA",
@@ -1422,7 +1540,7 @@ export async function anularItem({ id, motivo, usuario }) {
         [motivo, id]
       );
       await client.query(
-        `INSERT INTO auditoria (usuario, accion, detalle) VALUES ($1, 'Ítem anulado', $2)`,
+        `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle) VALUES (${sedeSql()}, ${usuarioSql()}, $1, 'Ítem anulado', $2)`,
         [usuario || "Sistema", `Ítem #${id}: ${motivo}`]
       );
       return true;
@@ -1451,19 +1569,20 @@ export async function anularItem({ id, motivo, usuario }) {
   }
 }
 
-export async function registrarAuditoria({ accion, detalle, usuario }) {
+export async function registrarAuditoria({ accion, detalle, usuario, sede }) {
   const u = usuario || "Sistema";
   const a = accion || "Acción registrada";
   const d = detalle || "";
+  const sedeId = sede !== undefined && sede !== null ? Number(sede) : (contexto().sede ? Number(contexto().sede) : null);
 
   if (isPostgres) {
     const client = await pool.connect();
     try {
       const res = await client.query(
-        `INSERT INTO auditoria (usuario, accion, detalle, cuando)
-         VALUES ($1, $2, $3, now())
+        `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando)
+         VALUES ($4, ${usuarioSql()}, $1, $2, $3, now())
          RETURNING id, EXTRACT(EPOCH FROM cuando)*1000 as cuando`,
-        [u, a, d]
+        [u, a, d, sedeId]
       );
       return {
         id: Number(res.rows[0].id),
@@ -1478,6 +1597,7 @@ export async function registrarAuditoria({ accion, detalle, usuario }) {
   } else {
     const entrada = {
       id: memState.auditoria.length + 1,
+      sede: sedeId,
       usuario: u,
       accion: a,
       detalle: d,
@@ -1493,17 +1613,22 @@ export async function registrarAuditoria({ accion, detalle, usuario }) {
  * y texto opcional en usuario, acción o detalle. Devuelve lo más reciente primero.
  */
 export const LIMITE_AUDITORIA = 500;
-export async function buscarAuditoria({ desde, hasta, q }) {
+export async function buscarAuditoria({ desde, hasta, q, sede }) {
+  const sedeId = sede ? Number(sede) : null;
   const d = Number(desde), h = Number(hasta);
   if (!Number.isFinite(d) || !Number.isFinite(h) || h <= d) throw new Error("Rango de fechas no válido");
   const texto = String(q || "").trim().toLowerCase();
   let filas;
   if (isPostgres) {
     const params = [d, h];
-    let filtro = "";
+    let filtro = " AND categoria <> 'PLATAFORMA'";
     if (texto) {
       params.push("%" + texto + "%");
-      filtro = " AND (lower(usuario) LIKE $3 OR lower(accion) LIKE $3 OR lower(detalle) LIKE $3)";
+      filtro += ` AND (lower(usuario) LIKE $${params.length} OR lower(accion) LIKE $${params.length} OR lower(detalle) LIKE $${params.length})`;
+    }
+    if (sedeId) {
+      params.push(sedeId);
+      filtro += ` AND sede_id = $${params.length}`;
     }
     const res = await pool.query(
       `SELECT id, usuario, accion, detalle, EXTRACT(EPOCH FROM cuando)*1000 as cuando
@@ -1516,6 +1641,7 @@ export async function buscarAuditoria({ desde, hasta, q }) {
   } else {
     filas = memState.auditoria
       .filter(a => a.cuando >= d && a.cuando < h)
+      .filter(a => a.categoria !== "PLATAFORMA" && (!sedeId || Number(a.sede) === sedeId))
       .filter(a => !texto || (a.usuario + " " + a.accion + " " + a.detalle).toLowerCase().includes(texto))
       .sort((x, y) => y.cuando - x.cuando)
       .slice(0, LIMITE_AUDITORIA + 1);
@@ -1650,8 +1776,8 @@ export async function emitirComprobante({ atencionId, tipo, cliente, pagos, usua
 
       // Registrar auditoría de emisión
       await client.query(
-        `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Comprobante emitido', $2, now())`,
-        ["Caja", `${tipo} ${corr.serie}-${String(corr.ultimo_numero).padStart(6, "0")} · S/ ${Number(total).toFixed(2)}`]
+        `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, 'Comprobante emitido', $2, now())`,
+        [nombreActual("Caja"), `${tipo} ${corr.serie}-${String(corr.ultimo_numero).padStart(6, "0")} · S/ ${Number(total).toFixed(2)}`]
       );
 
       await client.query("COMMIT");
@@ -1688,14 +1814,17 @@ export async function emitirComprobante({ atencionId, tipo, cliente, pagos, usua
     pagos = validarPagos(pagos, total);
     const cpId = memState._seq.cp++;
     if (!memState.correlFactura) memState.correlFactura = { 1: 12, 2: 5 };
+    memState.correlFactura[at.sede] = memState.correlFactura[at.sede] || 0;
+    memState.correl[at.sede] = memState.correl[at.sede] || 0;
     const corrNum = tipo === "FACTURA" ? ++memState.correlFactura[at.sede] : ++memState.correl[at.sede];
+    const serieB = ((memState.sedes || []).find(x => x.id === Number(at.sede)) || {}).serie || "B001";
 
     const cp = {
       id: cpId,
       sede: at.sede,
       atencionId: at.id,
       tipo,
-      serie: tipo === "FACTURA" ? (at.sede === 1 ? "F001" : "F002") : (at.sede === 1 ? "B001" : "B002"),
+      serie: tipo === "FACTURA" ? "F" + serieB.slice(1) : serieB,
       numero: corrNum,
       cliente,
       base,
@@ -1708,7 +1837,7 @@ export async function emitirComprobante({ atencionId, tipo, cliente, pagos, usua
     memState.comprobantes.push(cp);
     memState.auditoria.push({
       id: memState.auditoria.length + 1,
-      usuario: "Caja",
+      usuario: nombreActual("Caja"),
       accion: "Comprobante emitido",
       detalle: `${tipo} ${cp.serie}-${String(corrNum).padStart(6, "0")} · S/ ${Number(total).toFixed(2)}`,
       cuando: Date.now()
@@ -1752,14 +1881,14 @@ export async function guardarProducto(p) {
           );
           await client.query("SELECT setval(pg_get_serial_sequence('producto', 'id'), COALESCE((SELECT MAX(id) FROM producto), 1))");
           await client.query(
-            `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto creado', $2, now())`,
-            ["Administrador", `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`]
+            `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, 'Producto creado', $2, now())`,
+            [nombreActual("Administrador"), `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`]
           );
           return p.id;
         }
         await client.query(
-          `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto editado', $2, now())`,
-          ["Administrador", `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`]
+          `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, 'Producto editado', $2, now())`,
+          [nombreActual("Administrador"), `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`]
         );
         return p.id;
       } else {
@@ -1769,8 +1898,8 @@ export async function guardarProducto(p) {
           [p.nombre, p.desc || null, p.cat, p.precio, p.est || "PARRILLA", p.estado || "ACTIVO", img]
         );
         await client.query(
-          `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto creado', $2, now())`,
-          ["Administrador", `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`]
+          `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, 'Producto creado', $2, now())`,
+          [nombreActual("Administrador"), `${p.nombre} · ${p.precio ? 'S/ ' + Number(p.precio).toFixed(2) : 'Sin precio'}`]
         );
         return res.rows[0].id;
       }
@@ -1842,15 +1971,15 @@ export async function eliminarProducto(id) {
       if (parseInt(vent.rows[0].count, 10) > 0) {
         await client.query("UPDATE producto SET estado = 'INACTIVO' WHERE id = $1", [id]);
         await client.query(
-          `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto archivado', $2, now())`,
-          ["Administrador", `Producto #${id} archivado`]
+          `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, 'Producto archivado', $2, now())`,
+          [nombreActual("Administrador"), `Producto #${id} archivado`]
         );
         return "ARCHIVADO";
       } else {
         await client.query("DELETE FROM producto WHERE id = $1", [id]);
         await client.query(
-          `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Producto eliminado', $2, now())`,
-          ["Administrador", `Producto #${id} eliminado`]
+          `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, 'Producto eliminado', $2, now())`,
+          [nombreActual("Administrador"), `Producto #${id} eliminado`]
         );
         return "ELIMINADO";
       }
@@ -1910,7 +2039,7 @@ export async function resetDatabase() {
         }
       }
       await client.query(
-        `INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Base de datos reiniciada', $2, now())`,
+        `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, 'Base de datos reiniciada', $2, now())`,
         ["Administrador", "Reinicio de atenciones, comandas, comprobantes, caja e inventario"]
       );
     } finally {
@@ -1920,11 +2049,11 @@ export async function resetDatabase() {
   const init = estadoInicialCompleto();
   memState = init.state;
   memState._seq = init.seq;
+  prepararMem();
+  olvidarSedes();
   return true;
 }
 
-/* La gestión de cuentas (crear, editar, restablecer acceso) vive en src/cuentas.mjs.
-   Aquí ya no existe ninguna función que reciba la contraseña de otra persona. */
 
 
 /* ═══════════════ Segunda versión: arqueo ciego de caja (HU-09) ═══════════════ */
@@ -1950,10 +2079,11 @@ function montoValido(n, campo) {
   }
   return r2(v);
 }
-function sedeValida(sede) {
+async function sedeValida(sede) {
   const id = Number(sede);
-  if (!SEDES_BASE.some(s => s.id === id)) throw new Error("Dato inválido: sede desconocida");
-  return id;
+  const s = (await listarSedes()).find(x => x.id === id);
+  if (!s) throw new Error("Dato inválido: sede desconocida");
+  return s;
 }
 export const CAJA_YA_CERRADA = "La caja de esta sede ya está cerrada";
 export const CAJA_YA_ABIERTA = "La caja de esta sede ya está abierta";
@@ -1963,11 +2093,12 @@ export const CAJA_YA_ABIERTA = "La caja de esta sede ya está abierta";
  * sistema. Recién después se calcula: esperado = monto inicial + cobros en efectivo de la jornada.
  */
 export async function cerrarCaja({ sede, contado, observacion, usuario }) {
-  const sedeId = sedeValida(sede);
+  const sedeObj = await sedeValida(sede);
+  const sedeId = sedeObj.id;
   const efectivoContado = montoValido(contado, "el efectivo contado");
   const obs = observacion ? String(observacion).slice(0, 300) : null;
   const quien = usuario || "Caja";
-  const nombreSede = SEDES_BASE.find(s => s.id === sedeId).nombre;
+  const nombreSede = sedeObj.nombre;
 
   if (isPostgres) {
     const client = await pool.connect();
@@ -1995,7 +2126,7 @@ export async function cerrarCaja({ sede, contado, observacion, usuario }) {
         [j.id, quien, esperado, efectivoContado, diferencia, obs, JSON.stringify(res)]
       );
       await client.query(
-        "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Caja cerrada', $2, now())",
+        `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, 'Caja cerrada', $2, now())`,
         [quien, `${nombreSede} · contado S/ ${efectivoContado.toFixed(2)} · esperado S/ ${esperado.toFixed(2)} · diferencia S/ ${diferencia.toFixed(2)}`]
       );
       await client.query("COMMIT");
@@ -2030,10 +2161,11 @@ export async function cerrarCaja({ sede, contado, observacion, usuario }) {
 
 /** Abre una nueva jornada de caja con su monto inicial (fondo para dar vuelto). */
 export async function abrirCaja({ sede, inicial, usuario }) {
-  const sedeId = sedeValida(sede);
+  const sedeObj = await sedeValida(sede);
+  const sedeId = sedeObj.id;
   const monto = montoValido(inicial, "el monto inicial");
   const quien = usuario || "Caja";
-  const nombreSede = SEDES_BASE.find(s => s.id === sedeId).nombre;
+  const nombreSede = sedeObj.nombre;
   if (isPostgres) {
     const client = await pool.connect();
     try {
@@ -2047,7 +2179,7 @@ export async function abrirCaja({ sede, inicial, usuario }) {
         [sedeId, monto, quien]
       );
       await client.query(
-        "INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Caja abierta', $2, now())",
+        `INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, 'Caja abierta', $2, now())`,
         [quien, `${nombreSede} · monto inicial S/ ${monto.toFixed(2)}`]
       );
       await client.query("COMMIT");
@@ -2157,7 +2289,7 @@ export async function guardarInsumo({ id, nombre, unidad, minimo, usuario }) {
         if (e.code === "23505") throw new Error("Dato inválido: ya existe un insumo con ese nombre");
         throw e;
       }
-      await client.query("INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
+      await client.query(`INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, $2, $3, now())`,
         [quien, id ? "Insumo editado" : "Insumo creado", `${n} · ${unidad} · mínimo ${min}`]);
       return insId;
     } finally {
@@ -2172,7 +2304,7 @@ export async function guardarInsumo({ id, nombre, unidad, minimo, usuario }) {
     if (!ins) throw new Error("Dato inválido: el insumo no existe");
     Object.assign(ins, { nombre: n, unidad, minimo: min });
   } else {
-    ins = { id: memState._seq.ins++, nombre: n, unidad, minimo: min, stock: Object.fromEntries(SEDES_BASE.map(s => [s.id, 0])) };
+    ins = { id: memState._seq.ins++, nombre: n, unidad, minimo: min, stock: Object.fromEntries((memState.sedes || []).map(s => [s.id, 0])), inactivo: [] };
     memState.insumos.push(ins);
   }
   memState.auditoria.push({ id: memState.auditoria.length + 1, usuario: quien, accion: id ? "Insumo editado" : "Insumo creado",
@@ -2186,7 +2318,8 @@ export async function guardarInsumo({ id, nombre, unidad, minimo, usuario }) {
  *  AJUSTE:  conteo físico (el stock pasa a ser la cantidad contada).
  */
 export async function moverInsumo({ insumoId, sede, tipo, cantidad, detalle, usuario }) {
-  const sedeId = sedeValida(sede);
+  const sedeObj = await sedeValida(sede);
+  const sedeId = sedeObj.id;
   if (!["ENTRADA", "AJUSTE"].includes(tipo)) throw new Error("Dato inválido: tipo de movimiento no permitido");
   const cant = cantidadValida(cantidad, "la cantidad", { cero: tipo === "AJUSTE" });
   const quien = usuario || "Administrador";
@@ -2210,7 +2343,7 @@ export async function moverInsumo({ insumoId, sede, tipo, cantidad, detalle, usu
         [insumoId, sedeId, tipo, r3(despues - antes), despues, nota, quien]
       );
       const { nombre, unidad } = insRes.rows[0];
-      await client.query("INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, $2, $3, now())",
+      await client.query(`INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, $2, $3, now())`,
         [quien, tipo === "ENTRADA" ? "Ingreso de insumo" : "Ajuste de insumo", `${nombre} · ${antes} → ${despues} ${unidad} · ${nota}`]);
       await client.query("COMMIT");
       return { insumoId: Number(insumoId), sede: sedeId, antes, stock: despues };
@@ -2259,7 +2392,7 @@ export async function guardarReceta({ productoId, lineas, usuario }) {
       for (const l of limpias) {
         await client.query("INSERT INTO receta (producto_id, insumo_id, cantidad) VALUES ($1, $2, $3)", [pid, l.insumoId, l.cantidad]);
       }
-      await client.query("INSERT INTO auditoria (usuario, accion, detalle, cuando) VALUES ($1, 'Receta actualizada', $2, now())",
+      await client.query(`INSERT INTO auditoria (sede_id, usuario_id, usuario, accion, detalle, cuando) VALUES (${sedeSql()}, ${usuarioSql()}, $1, 'Receta actualizada', $2, now())`,
         [quien, `${pr.rows[0].nombre} · ${limpias.length} insumo(s)`]);
       await client.query("COMMIT");
       return limpias;
@@ -2288,9 +2421,9 @@ async function leerCajaEInsumos() {
     const jRes = await client.query(
       `SELECT DISTINCT ON (sede_id) id, sede_id, monto_inicial, cerrada_en IS NULL AS abierta,
          EXTRACT(EPOCH FROM abierta_en)*1000 AS desde, EXTRACT(EPOCH FROM cerrada_en)*1000 AS hasta
-       FROM jornada_caja ORDER BY sede_id, id DESC`);
+       FROM jornada_caja ORDER BY sede_id, (cerrada_en IS NULL) DESC, COALESCE(cerrada_en, abierta_en) DESC, id DESC`);
     const jornada = {};
-    for (const s of SEDES_BASE) jornada[s.id] = { id: null, abierta: false, inicial: 0, desde: Date.now() };
+    for (const s of await listarSedes()) jornada[s.id] = { id: null, abierta: false, inicial: 0, desde: Date.now() };
     for (const j of jRes.rows) {
       jornada[Number(j.sede_id)] = { id: Number(j.id), abierta: j.abierta, inicial: Number(j.monto_inicial),
         desde: Number(j.desde), hasta: j.hasta ? Number(j.hasta) : null };
@@ -2298,7 +2431,7 @@ async function leerCajaEInsumos() {
     const cRes = await client.query(
       `SELECT id, sede_id, monto_inicial, cerrada_por, efectivo_esperado, efectivo_contado, diferencia, observacion, resumen,
          EXTRACT(EPOCH FROM abierta_en)*1000 AS desde, EXTRACT(EPOCH FROM cerrada_en)*1000 AS hasta
-       FROM jornada_caja WHERE cerrada_en IS NOT NULL AND efectivo_contado IS NOT NULL ORDER BY id DESC LIMIT 30`);
+       FROM jornada_caja WHERE cerrada_en IS NOT NULL AND efectivo_contado IS NOT NULL ORDER BY cerrada_en DESC LIMIT 60`);
     const cierres = cRes.rows.map(c => ({
       id: Number(c.id), sede: Number(c.sede_id), desde: Number(c.desde), hasta: Number(c.hasta), inicial: Number(c.monto_inicial),
       porMetodo: (c.resumen && c.resumen.porMetodo) || {}, ventas: c.resumen ? Number(c.resumen.ventas) : 0,
@@ -2307,13 +2440,14 @@ async function leerCajaEInsumos() {
       observacion: c.observacion, cerradoPor: c.cerrada_por
     }));
     const iRes = await client.query("SELECT id, nombre, unidad, stock_minimo FROM insumo WHERE activo = true ORDER BY nombre");
-    const sRes = await client.query("SELECT insumo_id, sede_id, cantidad FROM stock_insumo");
-    const stock = {};
+    const sRes = await client.query("SELECT insumo_id, sede_id, cantidad, activo FROM stock_insumo");
+    const stock = {}, inactivo = {};
     for (const r of sRes.rows) {
       (stock[Number(r.insumo_id)] = stock[Number(r.insumo_id)] || {})[Number(r.sede_id)] = Number(r.cantidad);
+      if (!r.activo) (inactivo[Number(r.insumo_id)] = inactivo[Number(r.insumo_id)] || []).push(Number(r.sede_id));
     }
     const insumos = iRes.rows.map(i => ({ id: Number(i.id), nombre: i.nombre, unidad: i.unidad, minimo: Number(i.stock_minimo),
-      stock: Object.fromEntries(SEDES_BASE.map(s => [s.id, (stock[Number(i.id)] || {})[s.id] || 0])) }));
+      stock: stock[Number(i.id)] || {}, inactivo: inactivo[Number(i.id)] || [] }));
     const rRes = await client.query("SELECT producto_id, insumo_id, cantidad FROM receta ORDER BY producto_id, insumo_id");
     const recetas = {};
     for (const r of rRes.rows) (recetas[Number(r.producto_id)] = recetas[Number(r.producto_id)] || []).push({ insumoId: Number(r.insumo_id), cantidad: Number(r.cantidad) });

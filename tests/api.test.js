@@ -13,7 +13,7 @@ test.describe("Capa de Base de Datos y API Dinámica", async () => {
     const admin = await db.autenticarUsuario("admin", "admin");
     assert.ok(admin, "admin debe autenticarse");
     assert.equal(admin.rol, "ADMIN");
-    assert.equal(admin.multi, true);
+    assert.equal(admin.multi, false, "el administrador trabaja en una sola sede");
 
     const mozo = await db.autenticarUsuario("mozo1", "mozo1");
     assert.ok(mozo, "mozo1 debe autenticarse");
@@ -123,7 +123,7 @@ test.describe("Capa de Base de Datos y API Dinámica", async () => {
 
   test("gestión de usuarios: crear con código, activar, restablecer acceso, desactivar y auditar", async () => {
     const cuentas = await import("../src/cuentas.mjs");
-    const admin = { id: 1, user: "admin", nombre: "Cecilia", rol: "ADMIN" };
+    const admin = { id: 1, user: "admin", nombre: "Cecilia", rol: "ADMIN", sede: 1 };
 
     // 1. Crear: la cuenta nace SIN contraseña y con un código de un solo uso
     const creada = await cuentas.crearCuenta(admin, { user: "mozo_test", nombres: "Mateo", apellidos: "Gómez", rol: "MOZO", sede: 1 });

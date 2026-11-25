@@ -32,8 +32,8 @@ Todo lo de esta página tiene prueba automatizada en `tests/cuentas.test.js` y `
 
 ### Roles separados
 
-- **Superadministrador**: plataforma (administradores, sedes, colores, política, sesiones, auditoría de seguridad). **No** ve mesas, caja ni ventas: el servidor le responde 403.
-- **Administrador**: operación de las dos sedes y cuentas de **mozos y cocina**. No puede crear ni tocar administradores.
+- **Superadministrador**: plataforma (administradores, sedes, colores, política, sesiones, auditoría de seguridad) y vista en vivo de las sedes de **solo lectura**. No toma pedidos, no cobra ni abre caja: el servidor le responde 403.
+- **Administrador**: operación de **su sede** y cuentas de **mozos y cocina** de esa sede. Toda acción se comprueba contra la sede de la sesión (mesas, cuentas, ítems, caja, insumos, comprobantes, auditoría).
 - **Mozo / Cocina**: solo su sede; sin ventas, clientes ni auditoría.
 
 La regla vive en el servidor (`src/cuentas.mjs → puedeGestionar`), no en la pantalla.
@@ -41,7 +41,7 @@ La regla vive en el servidor (`src/cuentas.mjs → puedeGestionar`), no en la pa
 ### Credenciales
 
 - **Nadie escribe la contraseña de otro.** Crear una cuenta genera un **código de un solo uso** de 12 caracteres (60 bits de entropía, alfabeto sin 0/O/1/I).
-- El código se muestra **una vez**; en la base solo queda su hash **Argon2id**. Vence en 24 h (configurable) y se anula a los 5 intentos fallidos.
+- El código se muestra **una vez**; en la base solo queda su hash **Argon2id**. Vence en 24 h (configurable en minutos, de 5 a 4320) y se anula a los 5 intentos fallidos.
 - **Restablecer acceso** anula la contraseña actual, cierra las sesiones de la persona, quita el bloqueo y entrega un código nuevo.
 - **Política** (NIST 800-63B): mínimo 10 caracteres (configurable 8–32), letras y números, sin el usuario ni el nombre, contra una lista de claves comunes. La configuración inicial del superadmin exige 12.
 - **Argon2id** con m=19 MiB, t=2, p=1 (parámetros recomendados por OWASP).
@@ -64,7 +64,7 @@ La regla vive en el servidor (`src/cuentas.mjs → puedeGestionar`), no en la pa
 - **25 restricciones CHECK** en la base: estados válidos, precios positivos, formato de usuario, hash Argon2id, coherencia del código, toda cuenta activa con una forma de entrar… Se agregan `NOT VALID` y luego se validan: si una base antigua tiene datos que no cumplen, igual arranca y protege lo nuevo.
 - **Usuario único sin distinguir mayúsculas** (`lower(username)`).
 - **Comprobante único** por sede/tipo/serie/número.
-- **Auditoría inmutable**: un trigger rechaza `UPDATE` y `DELETE`. Cada evento guarda usuario, id, categoría (OPERACIÓN / SEGURIDAD / PLATAFORMA) e IP. Nunca guarda códigos ni contraseñas.
+- **Auditoría inmutable**: un trigger rechaza `UPDATE` y `DELETE`. Cada evento guarda sede, usuario, categoría (OPERACIÓN / SEGURIDAD / PLATAFORMA) e IP. Nunca guarda códigos ni contraseñas.
 - **Baja lógica**: las cuentas se desactivan, no se borran (el historial queda íntegro).
 - TLS hacia la base; con `DB_SSL_CA` se verifica el certificado.
 

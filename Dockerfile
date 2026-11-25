@@ -3,6 +3,7 @@ FROM node:20-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
+ENV TZ=America/Lima
 ENV PORT=5173
 
 # Copiar archivos de dependencias

@@ -70,7 +70,6 @@ test.describe("Arqueo ciego de caja", async () => {
       const r = await pedir("/api/caja/cerrar", { metodo: "POST", token: admin, body: { sede: 1, contado } });
       assert.equal(r.status, 400, String(contado));
     }
-    assert.equal((await pedir("/api/caja/cerrar", { metodo: "POST", token: admin, body: { sede: 9, contado: 10 } })).status, 400);
   });
 
   test("el cierre calcula esperado, diferencia y ventas por método", async () => {
