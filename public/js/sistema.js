@@ -1956,7 +1956,7 @@ function tabComp(){
     '<span class="lbl">Suma del filtro: <b style="color:var(--ladrillo); font-size:14px">'+sol(suma)+'</b></span></div>';
   if(!cps.length) return h + '<div class="card"><div class="vacio">Ninguna venta coincide con esa búsqueda.</div></div>';
   h += '<div class="tw"><table><thead><tr><th>Número</th><th>Fecha</th><th>Hora</th><th>Tipo</th><th>Atención</th>'+
-       '<th>Cliente</th><th>Pago</th><th class="num">Total</th><th></th></tr></thead><tbody>';
+       '<th>Cliente</th><th>Pago</th><th>Cobró</th><th class="num">Total</th><th></th></tr></thead><tbody>';
   cps.forEach(function(c){
     var at = S.atenciones.filter(function(a){return a.id===c.atencionId;})[0];
     h += '<tr><td><b>'+c.serie+'-'+String(c.numero).padStart(6,"0")+'</b></td>'+
@@ -1964,6 +1964,7 @@ function tabComp(){
       '<td>'+(at?esc(destino(at)):'<span class="muted">—</span>')+'</td>'+
       '<td>'+(c.cliente? esc(c.cliente.nombre) : '<span class="muted">Sin datos</span>')+'</td>'+
       '<td>'+c.pagos.map(function(p){return esc(p.metodo);}).join(" + ")+'</td>'+
+      '<td>'+(c.emitidoPor && usuario(c.emitidoPor) ? esc(usuario(c.emitidoPor).nombre) : '<span class="muted">—</span>')+'</td>'+
       '<td class="num"><b>'+sol(c.total)+'</b></td>'+
       '<td style="text-align:right"><button class="btn o sm" type="button" data-ver-comp="'+c.id+'">Ver</button></td></tr>';
   });
@@ -2133,7 +2134,7 @@ function tabAud(){
   if(!lista.length) return h + '<div class="card"><div class="vacio">No hay movimientos en esas fechas.</div></div>';
   h += '<div class="tw"><table><thead><tr><th>Hora</th><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>';
   lista.forEach(function(a){
-    h += '<tr><td>'+hora(a.cuando)+'</td><td class="muted">'+fechaCorta(a.cuando)+'</td><td>'+esc(a.usuario)+'</td><td><b>'+esc(a.accion)+'</b></td><td>'+esc(a.detalle)+'</td></tr>';
+    h += '<tr><td>'+hora(a.cuando)+'</td><td class="muted">'+fechaCorta(a.cuando)+'</td><td'+(a.ip?' title="Desde '+esc(a.ip)+'"':'')+'>'+esc(a.usuario)+'</td><td><b>'+esc(a.accion)+'</b></td><td>'+esc(a.detalle)+'</td></tr>';
   });
   return h + '</tbody></table></div>';
 }

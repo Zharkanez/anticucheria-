@@ -3,3 +3,9 @@ dist/
 .env
 .DS_Store
 *.log
+
+# Secretos locales: nunca al repositorio
+.env.*
+!.env.example
+.setup-token*
+*.pem

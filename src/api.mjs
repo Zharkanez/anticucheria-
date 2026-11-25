@@ -28,6 +28,7 @@ import {
   SEDES_BASE,
   PRODUCTOS_BASE
 } from "./db.mjs";
+import { contexto } from "./contexto.mjs";
 import { sesionDe, tokenDe, cookieSesion, cookieBorrada, faltaCabeceraCsrf } from "./auth.mjs";
 import {
   autenticar, crearSesion, revocarSesion, canjearCodigo, cambiarMiPassword, crearCuenta, editarCuenta,
@@ -198,6 +199,9 @@ export async function handleApiRequest(req, res) {
   }
 
   const ip = ipDe(req);
+  // La auditoría toma de aquí el id y la IP de quien hace la petición
+  const actor = { usuarioId: null, nombre: null, ip };
+  contexto.enterWith(actor);
   const ua = req.headers["user-agent"] || null;
   // La página propia manda X-Requested-With: cecis; a ella no se le devuelve el token en el cuerpo
   // (lo recibe en la cookie HttpOnly, donde un script no lo puede leer).
@@ -307,6 +311,8 @@ export async function handleApiRequest(req, res) {
     sendJson(res, 401, { error: "Sesión requerida" });
     return true;
   }
+  actor.usuarioId = Number(sesion.id) || null;
+  actor.nombre = sesion.nombre || null;
   const permite = (accion) => {
     if ((PERMISO[accion] || TODOS).includes(sesion.rol)) return true;
     sendJson(res, 403, { error: "No tienes permiso para esta acción" });
