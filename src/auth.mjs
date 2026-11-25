@@ -1,13 +1,7 @@
 /**
- * Sesiones · Anticuchería Cecis
- *
- * El navegador recibe la sesión en una cookie HttpOnly + SameSite=Strict (+ Secure en HTTPS):
- * el JavaScript de la página no puede leerla, así que un XSS no puede robarla, y otro sitio
- * no puede usarla. Las herramientas y las pruebas pueden mandar el mismo token en
- * "Authorization: Bearer <token>".
- *
- * Toda petición que cambia algo y llega con cookie debe traer la cabecera X-Requested-With: cecis
- * (un formulario de otro sitio no puede ponerla). Es la defensa contra CSRF.
+ * Sesión · Anticuchería Cecis
+ * Cookie HttpOnly + SameSite=Strict, o "Authorization: Bearer <token>" para herramientas.
+ * Las escrituras con cookie exigen la cabecera X-Requested-With: cecis (protección CSRF).
  */
 import { leerSesion } from "./cuentas.mjs";
 import { esProduccion } from "./seguridad.mjs";

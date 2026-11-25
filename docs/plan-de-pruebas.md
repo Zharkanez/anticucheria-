@@ -234,3 +234,18 @@ Se declaran para que nadie los confunda con defectos:
 | R13 | `super` entra al panel de plataforma | Ve Inicio, Administradores, Sedes, Apariencia, Seguridad, Sesiones y Auditoría; no ve mesas ni caja; al cambiar los colores las tablets los toman al actualizarse |
 
 Las pruebas automáticas equivalentes están en `tests/cuentas.test.js`.
+
+---
+
+## Cuarta versión · Operación por sede (R14–R19)
+
+| # | Recorrido | Criterio de aceptación |
+|---|---|---|
+| R14 | `admin` cierra la caja; `mozo1` intenta abrir una mesa | El salón muestra «Caja cerrada» y no deja tomar pedidos; Fernandini sigue atendiendo |
+| R15 | `mozo1` agrega un pedido fuera de carta | Pide nombre y precio; el pedido llega a cocina con su precio |
+| R16 | `mozo1` ocupa una mesa y la libera sin pedir | La mesa vuelve a «Libre»; con pedidos no se puede liberar |
+| R17 | `admin` desactiva un plato en Sáenz Peña | En Sáenz Peña no se puede pedir; en Fernandini sigue disponible |
+| R18 | `admin` abre **Pedidos**, filtra «Últimos 7 días» y busca un código | Aparece el pedido con su detalle por ronda y su comprobante |
+| R19 | `super` crea la sede «La Perla» y la desactiva | Se crean sus mesas y series; con caja abierta no se desactiva; desactivada, su personal no entra |
+
+Las pruebas automáticas equivalentes están en `tests/operacion.test.js`.

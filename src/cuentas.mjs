@@ -1,20 +1,13 @@
 /**
- * Cuentas, credenciales, sesiones y plataforma · Anticuchería Cecis
+ * Cuentas, sesiones y configuración · Anticuchería Cecis
  *
- * Reglas de credenciales:
- *  - Nadie escribe la contraseña de otra persona. Quien administra genera un CÓDIGO de un solo uso
- *    y se lo entrega al trabajador; el trabajador lo canjea y elige su propia contraseña.
- *  - El código se guarda como hash Argon2id (nunca en claro), vence en horas y admite 5 intentos.
- *  - "Restablecer acceso" anula la contraseña actual y cierra todas las sesiones de esa persona.
- *  - Varios intentos fallidos bloquean la cuenta unos minutos.
- *  - La sesión es un token aleatorio de 256 bits; en la base solo se guarda su SHA-256.
- *
- * Quién gestiona a quién:
- *  - SUPERADMIN → cuentas ADMIN y SUPERADMIN, configuración de la plataforma, sedes, sesiones.
- *  - ADMIN      → cuentas MOZO y COCINA (operación diaria).
+ * Las cuentas se crean sin contraseña: se entrega un código de un solo uso y cada persona elige la suya.
+ * SUPERADMIN gestiona administradores; ADMIN gestiona mozos y cocina de su sede.
  */
 import { timingSafeEqual, randomBytes } from "node:crypto";
-import { pool, isPostgres, memState, SEDES_BASE } from "./db.mjs";
+import { pool, isPostgres, memState } from "./db.mjs";
+import { listarSedes } from "./operacion.mjs";
+import { contexto } from "./contexto.mjs";
 import {
   esProduccion, hashSecreto, verificarSecreto, verificarFantasma, generarCodigo, normalizarCodigo,
   MAX_INTENTOS_CODIGO, motivoRechazo, normalizarSeguridad, SEGURIDAD_DEFECTO, nuevoToken, hashToken,
@@ -22,7 +15,7 @@ import {
 } from "./seguridad.mjs";
 
 export const ROL_ID = { ADMIN: 1, CAJA: 2, MOZO: 3, COCINA: 4, SUPERADMIN: 5 };
-export const ROLES_MULTISEDE = ["SUPERADMIN", "ADMIN", "CAJA"];
+export const ROLES_MULTISEDE = ["SUPERADMIN"];
 const GESTIONA = { SUPERADMIN: ["SUPERADMIN", "ADMIN"], ADMIN: ["MOZO", "COCINA", "CAJA"] };
 const PUEDE_CREAR = { SUPERADMIN: ["SUPERADMIN", "ADMIN"], ADMIN: ["MOZO", "COCINA"] };
 
@@ -40,9 +33,8 @@ const nombreCompleto = (u) => [u.nombres, u.apellidos && u.apellidos !== "Cecis"
 
 /* ═══════════════════════ Acceso a datos (PostgreSQL o memoria) ═══════════════════════ */
 
-const memSesiones = new Map();   // tokenHash → sesión (modo local)
-let memConfig = {};               // clave → valor (modo local)
-let memSedes = null;              // sedes editables (modo local)
+const memSesiones = new Map();
+let memConfig = {};
 let seqSesion = 1;
 
 function memUsuarios() {
@@ -168,17 +160,19 @@ async function insertarUsuario({ user, nombres, apellidos, rol, sede, hash = nul
 
 /* ═══════════════════════ Auditoría ═══════════════════════ */
 
-export async function auditar({ actor, accion, detalle = "", categoria = "SEGURIDAD", ip = null }) {
+export async function auditar({ actor, accion, detalle = "", categoria = "SEGURIDAD", ip = null, sede }) {
   const nombre = actor ? (actor.nombre || actor.user || "Sistema") : "Sistema";
   const uid = actor && actor.id ? Number(actor.id) : null;
+  let sedeId = sede !== undefined ? sede : (actor && actor.rol && actor.rol !== "SUPERADMIN" ? actor.sede : contexto().sede);
+  sedeId = sedeId ? Number(sedeId) : null;
   if (isPostgres) {
     await pool.query(
-      "INSERT INTO auditoria (usuario, usuario_id, accion, detalle, categoria, ip, cuando) VALUES ($1, $2, $3, $4, $5, $6, now())",
-      [nombre, uid, accion, detalle, categoria, ip]
+      "INSERT INTO auditoria (sede_id, usuario, usuario_id, accion, detalle, categoria, ip, cuando) VALUES ($1, $2, $3, $4, $5, $6, $7, now())",
+      [sedeId, nombre, uid, accion, detalle, categoria, ip]
     );
     return;
   }
-  memState.auditoria.push({ id: memState.auditoria.length + 1, usuario: nombre, usuarioId: uid, accion, detalle, categoria, ip, cuando: ahora() });
+  memState.auditoria.push({ id: memState.auditoria.length + 1, sede: sedeId, usuario: nombre, usuarioId: uid, accion, detalle, categoria, ip, cuando: ahora() });
 }
 
 /* ═══════════════════════ Configuración de la plataforma ═══════════════════════ */
@@ -215,7 +209,6 @@ async function escribirConfig(clave, valor, actor) {
 export function reiniciarCuentasLocales() {
   cacheConfig = new Map();
   memConfig = {};
-  memSedes = null;
   memSesiones.clear();
 }
 
@@ -245,54 +238,16 @@ export async function guardarTema(actor, datos) {
   return tema;
 }
 
-/* ═══════════════════════ Sedes ═══════════════════════ */
-
-function hhmm(v, campo) {
-  const s = String(v || "").trim();
-  if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(s)) throw new ErrorCuenta(`Dato inválido: ${campo} debe tener el formato HH:MM`);
-  return s;
-}
-
 function texto(v, campo, { max = 120, obligatorio = false } = {}) {
-  const s = String(v ?? "").trim();
-  if (obligatorio && !s) throw new ErrorCuenta(`Dato inválido: ${campo} es obligatorio`);
-  if (s.length > max) throw new ErrorCuenta(`Dato inválido: ${campo} admite hasta ${max} caracteres`);
-  return s;
+  const t = String(v ?? "").trim();
+  if (obligatorio && !t) throw new ErrorCuenta(`Dato inválido: ${campo} es obligatorio`);
+  if (t.length > max) throw new ErrorCuenta(`Dato inválido: ${campo} admite hasta ${max} caracteres`);
+  return t;
 }
 
-export async function listarSedes() {
-  if (isPostgres) {
-    const res = await pool.query(
-      "SELECT id, nombre, direccion, telefono, to_char(hora_apertura, 'HH24:MI') AS apertura, to_char(hora_cierre, 'HH24:MI') AS cierre, activa FROM sede ORDER BY id"
-    );
-    return res.rows.map(s => ({ id: Number(s.id), nombre: s.nombre, dir: s.direccion, telefono: s.telefono || "", apertura: s.apertura, cierre: s.cierre, activa: s.activa }));
-  }
-  if (!memSedes) memSedes = SEDES_BASE.map(s => ({ id: s.id, nombre: s.nombre, dir: s.dir, telefono: "", apertura: "16:00", cierre: "23:00", activa: true }));
-  return memSedes.map(s => ({ ...s }));
-}
-
-export async function editarSede(actor, id, datos) {
-  const sedes = await listarSedes();
-  const s = sedes.find(x => x.id === Number(id));
-  if (!s) throw new ErrorCuenta("Sede no encontrada", 404);
-  const nueva = {
-    nombre: texto(datos.nombre ?? s.nombre, "el nombre", { max: 60, obligatorio: true }),
-    dir: texto(datos.dir ?? s.dir, "la dirección", { max: 160, obligatorio: true }),
-    telefono: texto(datos.telefono ?? s.telefono, "el teléfono", { max: 20 }),
-    apertura: hhmm(datos.apertura ?? s.apertura, "la hora de apertura"),
-    cierre: hhmm(datos.cierre ?? s.cierre, "la hora de cierre"),
-  };
-  if (nueva.telefono && !/^[+0-9 ()-]{6,20}$/.test(nueva.telefono)) throw new ErrorCuenta("Dato inválido: el teléfono solo admite números, espacios, +, ( ) y -");
-  if (isPostgres) {
-    await pool.query(
-      "UPDATE sede SET nombre = $1, direccion = $2, telefono = $3, hora_apertura = $4, hora_cierre = $5 WHERE id = $6",
-      [nueva.nombre, nueva.dir, nueva.telefono || null, nueva.apertura, nueva.cierre, s.id]
-    );
-  } else {
-    Object.assign(memSedes.find(x => x.id === s.id), nueva);
-  }
-  await auditar({ actor, accion: "Sede actualizada", detalle: `${s.nombre} → ${nueva.nombre} · ${nueva.dir} · ${nueva.apertura}–${nueva.cierre}`, categoria: "PLATAFORMA" });
-  return { ...s, ...nueva };
+async function sedeEstaActiva(id) {
+  const sd = (await listarSedes()).find(x => x.id === Number(id));
+  return Boolean(sd && sd.activa);
 }
 
 /* ═══════════════════════ Sesiones ═══════════════════════ */
@@ -324,15 +279,15 @@ export async function leerSesion(token) {
   const th = hashToken(token);
   if (isPostgres) {
     const res = await pool.query(
-      `SELECT s.id AS sid, s.ultimo_uso, u.id, u.username, u.nombres, u.apellidos, u.sede_id, u.activo, r.codigo AS rol
-       FROM sesion_usuario s JOIN usuario u ON u.id = s.usuario_id JOIN rol r ON r.id = u.rol_id
+      `SELECT s.id AS sid, s.ultimo_uso, u.id, u.username, u.nombres, u.apellidos, u.sede_id, u.activo, r.codigo AS rol, sd.activa AS sede_activa
+       FROM sesion_usuario s JOIN usuario u ON u.id = s.usuario_id JOIN rol r ON r.id = u.rol_id JOIN sede sd ON sd.id = u.sede_id
        WHERE s.token_hash = $1 AND s.revocada_en IS NULL AND s.expira_en > now()`,
       [th]
     );
     const f = res.rows[0];
-    // El bloqueo por intentos impide ADIVINAR, pero no expulsa a quien ya tiene sesión: si no,
-    // cualquiera podría sacar a un mozo de su tablet en plena noche con 5 intentos falsos.
+    // El bloqueo por intentos no cierra las sesiones ya abiertas
     if (!f || !f.activo) return null;
+    if (!f.sede_activa && f.rol !== "SUPERADMIN") return null;
     if (ahora() - new Date(f.ultimo_uso).getTime() > 60_000) {
       pool.query("UPDATE sesion_usuario SET ultimo_uso = now() WHERE id = $1", [f.sid]).catch(() => {});
     }
@@ -342,6 +297,7 @@ export async function leerSesion(token) {
   if (!s || s.revocada || s.expira <= ahora()) return null;
   const u = memUsuarios().find(x => Number(x.id) === Number(s.usuarioId));
   if (!u || u.activo === false) return null;
+  if (u.rol !== "SUPERADMIN" && !(await sedeEstaActiva(u.sede))) return null;
   s.ultimoUso = ahora();
   return { sid: s.id, ...publico(desdeMem(u)) };
 }
@@ -413,11 +369,7 @@ export async function listarSesiones() {
 
 /* ═══════════════════════ Inicio de sesión ═══════════════════════ */
 
-/**
- * Verifica usuario y contraseña. Devuelve { ok: true, usuario } o { ok: false }.
- * Nunca dice si el usuario existe: el mensaje de error es siempre el mismo y,
- * si el usuario no existe, igual se gasta el tiempo de un Argon2 para no delatarlo.
- */
+/** Verifica usuario y contraseña: { ok: true, usuario } o { ok: false }. */
 export async function autenticar(user, password, { ip = null } = {}) {
   if (!user || typeof password !== "string" || !password || password.length > 128) {
     await verificarFantasma(password);
@@ -431,6 +383,10 @@ export async function autenticar(user, password, { ip = null } = {}) {
   if (u.bloqueadoHasta && u.bloqueadoHasta > ahora()) {
     await verificarFantasma(password);
     return { ok: false, bloqueado: true };
+  }
+  if (u.rol !== "SUPERADMIN" && !(await sedeEstaActiva(u.sede))) {
+    await verificarFantasma(password);
+    return { ok: false };
   }
   const valido = await verificarSecreto(u.hash, password);
   if (!valido) {
@@ -453,24 +409,21 @@ export async function autenticar(user, password, { ip = null } = {}) {
 /* ═══════════════════════ Códigos de un solo uso ═══════════════════════ */
 
 async function nuevoCodigo(tipo) {
-  const { codigoHoras } = await obtenerSeguridad();
+  const { codigoMinutos } = await obtenerSeguridad();
   const codigo = generarCodigo();
   return {
     claro: codigo,
-    guardado: { hash: await hashSecreto(normalizarCodigo(codigo)), tipo, expira: ahora() + codigoHoras * 3600 * 1000, intentos: 0 },
+    guardado: { hash: await hashSecreto(normalizarCodigo(codigo)), tipo, expira: ahora() + codigoMinutos * 60 * 1000, intentos: 0 },
   };
 }
 
 function exigirGestion(actor, objetivo) {
   if (!objetivo) throw new ErrorCuenta("Usuario no encontrado", 404);
   if (!puedeGestionar(actor.rol, objetivo.rol)) throw new ErrorCuenta("No tienes permiso para gestionar esta cuenta", 403);
+  if (actor.rol !== "SUPERADMIN" && Number(objetivo.sede) !== Number(actor.sede)) throw new ErrorCuenta("Esa cuenta es de otra sede", 403);
 }
 
-/**
- * "Restablecer acceso": anula la contraseña actual, cierra sus sesiones, quita el bloqueo
- * y entrega un código nuevo. Sirve para olvidos y para cuentas comprometidas.
- * El código se devuelve UNA sola vez; después solo existe su hash.
- */
+/** Restablecer acceso: anula la contraseña, cierra sesiones, desbloquea y entrega un código nuevo. */
 export async function restablecerAcceso(actor, id, { ip = null } = {}) {
   const u = await buscarUsuario({ id });
   exigirGestion(actor, u);
@@ -498,7 +451,6 @@ export async function canjearCodigo({ user, codigo, password, ip = null }) {
     await verificarFantasma(cod);
     throw new ErrorCuenta(ERROR_CANJE, 400);
   }
-  // La política se revisa antes de gastar un intento: equivocarse en la contraseña nueva no quema el código
   const seg = await obtenerSeguridad();
   const motivo = motivoRechazo(password, { user: u.user, nombre: nombreCompleto(u), minLongitud: seg.minLongitud });
   if (motivo) throw new ErrorCuenta(motivo, 422);
@@ -571,7 +523,10 @@ function vistaGestion(u) {
 /** Cuentas que el actor puede ver en su pantalla de personal. */
 export async function listarCuentas(actor) {
   const todos = await todosLosUsuarios();
-  return todos.filter(u => puedeGestionar(actor.rol, u.rol)).map(vistaGestion);
+  return todos
+    .filter(u => puedeGestionar(actor.rol, u.rol))
+    .filter(u => actor.rol === "SUPERADMIN" || Number(u.sede) === Number(actor.sede))
+    .map(vistaGestion);
 }
 
 /** Lista con estado de cuenta para fusionar en el estado general (sin datos sensibles). */
@@ -582,8 +537,9 @@ export async function estadosDeCuenta() {
 
 async function validarSede(sede) {
   const s = Number(sede);
-  const sedes = await listarSedes();
-  if (!sedes.some(x => x.id === s)) throw new ErrorCuenta("Dato inválido: sede desconocida");
+  const sd = (await listarSedes()).find(x => x.id === s);
+  if (!sd) throw new ErrorCuenta("Dato inválido: sede desconocida");
+  if (!sd.activa) throw new ErrorCuenta("Esa sede está desactivada");
   return s;
 }
 
@@ -598,10 +554,7 @@ async function activosConRol(rol) {
   return todos.filter(u => u.activo && u.rol === rol);
 }
 
-/**
- * Crea una cuenta SIN contraseña. Devuelve el código de activación una sola vez:
- * quien administra se lo entrega a la persona y ella elige su propia contraseña.
- */
+/** Crea una cuenta sin contraseña y devuelve su código de activación. */
 export async function crearCuenta(actor, datos, { ip = null } = {}) {
   const rol = String(datos.rol || "").toUpperCase();
   if (!(PUEDE_CREAR[actor.rol] || []).includes(rol)) throw new ErrorCuenta("No puedes crear cuentas con ese rol", 403);
@@ -609,7 +562,7 @@ export async function crearCuenta(actor, datos, { ip = null } = {}) {
   if (!/^[a-z0-9_.-]{3,32}$/.test(user)) throw new ErrorCuenta("El usuario debe tener de 3 a 32 caracteres: letras minúsculas, números, punto, guion o guion bajo");
   const nombres = validarNombre(datos.nombres, "el nombre", true);
   const apellidos = validarNombre(datos.apellidos, "los apellidos", false);
-  const sede = await validarSede(datos.sede || 1);
+  const sede = await validarSede(actor.rol === "SUPERADMIN" ? (datos.sede || 1) : actor.sede);
   if (await buscarUsuario({ user })) throw new ErrorCuenta("Ese nombre de usuario ya existe", 409);
 
   const { claro, guardado } = await nuevoCodigo("ACTIVACION");
@@ -619,7 +572,7 @@ export async function crearCuenta(actor, datos, { ip = null } = {}) {
   return { usuario: vistaGestion(u), codigo: claro, expira: guardado.expira };
 }
 
-/** Edita datos, rol, sede o estado. Las contraseñas NO pasan por aquí. */
+/** Edita datos, rol, sede o estado de una cuenta. */
 export async function editarCuenta(actor, id, datos, { ip = null } = {}) {
   const u = await buscarUsuario({ id });
   exigirGestion(actor, u);
@@ -629,7 +582,10 @@ export async function editarCuenta(actor, id, datos, { ip = null } = {}) {
 
   if (datos.nombres !== undefined) { cambios.nombres = validarNombre(datos.nombres, "el nombre", true); }
   if (datos.apellidos !== undefined) { cambios.apellidos = validarNombre(datos.apellidos, "los apellidos", false); }
-  if (datos.sede !== undefined && Number(datos.sede) !== u.sede) { cambios.sede = await validarSede(datos.sede); notas.push("sede"); }
+  if (datos.sede !== undefined && Number(datos.sede) !== u.sede) {
+    if (actor.rol !== "SUPERADMIN") throw new ErrorCuenta("Solo el superadministrador puede cambiar a una persona de sede", 403);
+    cambios.sede = await validarSede(datos.sede); notas.push("sede");
+  }
   if (datos.rol !== undefined && String(datos.rol).toUpperCase() !== u.rol) {
     const rol = String(datos.rol).toUpperCase();
     if (propio) throw new ErrorCuenta("No puedes cambiar tu propio rol");
@@ -641,7 +597,6 @@ export async function editarCuenta(actor, id, datos, { ip = null } = {}) {
     if (propio) throw new ErrorCuenta("No puedes desactivar tu propia cuenta");
     if (!datos.activo && u.rol === "SUPERADMIN" && (await activosConRol("SUPERADMIN")).length <= 1) throw new ErrorCuenta("Debe quedar al menos un superadministrador activo");
     if (datos.activo && !u.hash && !u.codigo) {
-      // Reactivar una cuenta sin ninguna forma de entrar: nace con código nuevo
       throw new ErrorCuenta("Esta cuenta no tiene contraseña. Usa «Restablecer acceso» después de reactivarla");
     }
     cambios.activo = Boolean(datos.activo); notas.push(datos.activo ? "reactivada" : "desactivada");
@@ -653,7 +608,7 @@ export async function editarCuenta(actor, id, datos, { ip = null } = {}) {
   return vistaGestion(await buscarUsuario({ id: u.id }));
 }
 
-/** Cuántas cuentas hay por rol y estado (el superadmin ve el panorama sin entrar a la operación). */
+/** Cuentas por rol y estado. */
 export async function resumenCuentas() {
   const r = {};
   for (const u of await todosLosUsuarios()) {
@@ -723,10 +678,7 @@ export async function crearSuperadminInicial({ token, user, nombres, apellidos, 
   return pub;
 }
 
-/**
- * En producción, las cuentas que todavía tienen la clave de demostración (igual al usuario,
- * p. ej. admin/admin) quedan bloqueadas hasta que alguien restablezca su acceso.
- */
+/** En producción bloquea las cuentas cuya contraseña es igual al usuario (claves de demostración). */
 export async function neutralizarClavesDemo() {
   const bloqueadas = [];
   for (const u of await todosLosUsuarios()) {
@@ -744,7 +696,7 @@ export async function neutralizarClavesDemo() {
   return bloqueadas;
 }
 
-/** Herramienta de recuperación (scripts/superadmin.mjs): código para un superadmin sin pasar por la interfaz. */
+/** Código de recuperación para un superadmin (scripts/superadmin.mjs). */
 export async function codigoDeRecuperacion(user) {
   const u = await buscarUsuario({ user });
   if (!u || u.rol !== "SUPERADMIN") throw new ErrorCuenta("No existe un superadministrador con ese usuario", 404);

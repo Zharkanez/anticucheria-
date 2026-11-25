@@ -1,19 +1,13 @@
 /**
- * Utilidades de seguridad · Anticuchería Cecis
- *
- *  - Códigos de un solo uso (activación de cuenta y restablecimiento de contraseña)
- *  - Política de contraseñas (longitud, lista de claves comunes, sin el usuario)
- *  - Limitador de intentos por IP (fuerza bruta contra login y canje de códigos)
- *  - Hash de tokens de sesión (SHA-256: el token es aleatorio de 256 bits)
- *
- * Nada de este módulo toca la base de datos: se puede probar aislado.
+ * Seguridad · Anticuchería Cecis
+ * Códigos de un solo uso, política de contraseñas, límite de intentos y tema de la plataforma.
  */
 import { randomInt, randomBytes, createHash } from "node:crypto";
 import argon2 from "@node-rs/argon2";
 
 export const esProduccion = process.env.NODE_ENV === "production";
 
-/* Parámetros Argon2id recomendados por OWASP (2024): m = 19 MiB, t = 2, p = 1. */
+/* Argon2id: m = 19 MiB, t = 2, p = 1 */
 export const ARGON2 = { algorithm: 2 /* Argon2id */, memoryCost: 19456, timeCost: 2, parallelism: 1 };
 
 export function hashSecreto(texto) {
@@ -29,8 +23,7 @@ export async function verificarSecreto(hash, texto) {
   }
 }
 
-/* Hash de referencia para igualar tiempos cuando el usuario no existe
-   (así no se puede saber qué usuarios existen midiendo cuánto tarda el login). */
+/* Iguala el tiempo de respuesta cuando el usuario no existe */
 let hashFantasma = null;
 export async function verificarFantasma(texto) {
   if (!hashFantasma) hashFantasma = await hashSecreto(randomBytes(16).toString("hex"));
@@ -38,10 +31,7 @@ export async function verificarFantasma(texto) {
   return false;
 }
 
-/* ─────────── Códigos de un solo uso ───────────
-   12 símbolos de un alfabeto sin caracteres confundibles (sin 0/O, 1/I/L):
-   32^12 ≈ 1,2 × 10^18 combinaciones (60 bits). Con 5 intentos por código
-   y vencimiento en horas, adivinarlo es inviable. */
+/* Códigos de un solo uso: 12 caracteres sin letras confundibles (0/O, 1/I/L) */
 const ALFABETO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
 export function generarCodigo() {
@@ -59,11 +49,11 @@ export const MAX_INTENTOS_CODIGO = 5;
 
 /* ─────────── Política de contraseñas ─────────── */
 export const SEGURIDAD_DEFECTO = Object.freeze({
-  minLongitud: 10,      // NIST 800-63B exige mínimo 8; OWASP ASVS L2 recomienda 12
-  intentosMax: 5,       // intentos fallidos antes de bloquear la cuenta
-  bloqueoMin: 15,       // minutos de bloqueo
-  sesionHoras: 12,      // duración máxima de una sesión (un turno largo)
-  codigoHoras: 24,      // vigencia de un código de activación o restablecimiento
+  minLongitud: 10,
+  intentosMax: 5,
+  bloqueoMin: 15,
+  sesionHoras: 12,
+  codigoMinutos: 1440,
 });
 
 export const LIMITES_SEGURIDAD = Object.freeze({
@@ -71,12 +61,13 @@ export const LIMITES_SEGURIDAD = Object.freeze({
   intentosMax: [3, 10],
   bloqueoMin: [5, 120],
   sesionHoras: [1, 24],
-  codigoHoras: [1, 72],
+  codigoMinutos: [5, 4320],
 });
 
 /** Valida y completa una configuración de seguridad. Lanza error si algo está fuera de rango. */
 export function normalizarSeguridad(cfg = {}) {
   const r = { ...SEGURIDAD_DEFECTO };
+  if (cfg.codigoMinutos === undefined && cfg.codigoHoras !== undefined) cfg = { ...cfg, codigoMinutos: Number(cfg.codigoHoras) * 60 };
   for (const [k, [min, max]] of Object.entries(LIMITES_SEGURIDAD)) {
     if (cfg[k] === undefined || cfg[k] === null || cfg[k] === "") continue;
     const n = Number(cfg[k]);
@@ -88,7 +79,7 @@ export function normalizarSeguridad(cfg = {}) {
   return r;
 }
 
-/* Las más usadas en filtraciones + las obvias para este negocio. Se comparan sin tildes ni mayúsculas. */
+/* Contraseñas comunes (se comparan sin tildes ni mayúsculas) */
 const COMUNES = new Set([
   "123456789", "1234567890", "12345678910", "123456789a", "1234567890a", "qwertyuiop", "qwerty123",
   "password", "password1", "password12", "password123", "contrasena", "contrasena1", "contrasena123",
@@ -135,10 +126,7 @@ export function hashToken(token) {
   return createHash("sha256").update(String(token)).digest("hex");
 }
 
-/* ─────────── Limitador de intentos por IP ───────────
-   Ventana deslizante en memoria. Es por proceso: suficiente para un solo servidor
-   (Railway/Render con una instancia). Con varias instancias, el bloqueo por cuenta
-   en la base de datos sigue protegiendo. */
+/* Límite de intentos por IP (ventana deslizante en memoria) */
 const ventanas = new Map();
 
 export function permitirIntento(clave, { max, ventanaMs }) {
@@ -157,7 +145,6 @@ export function limpiarLimitador() {
   ventanas.clear();
 }
 
-// Limpieza periódica para que el mapa no crezca sin fin
 setInterval(() => {
   const ahora = Date.now();
   for (const [k, lista] of ventanas) {

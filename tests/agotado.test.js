@@ -40,7 +40,8 @@ test.describe("Botón de agotado", async () => {
     const r = await pedir("/api/productos/6/estado", { metodo: "POST", token: admin, body: { estado: "AGOTADO" } });
     assert.equal(r.status, 200);
     const estado = await db.getEstado();
-    assert.equal(estado.productos.find((p) => p.id === 6).estado, "AGOTADO");
+    assert.equal(estado.productos.find((p) => p.id === 6).porSede[1], "AGOTADO", "se agota solo en la sede del admin");
+    assert.notEqual(estado.productos.find((p) => p.id === 6).porSede[2], "AGOTADO", "la otra sede no se toca");
     assert.ok(estado.auditoria.some((a) => a.accion === "Producto agotado"));
     await pedir("/api/productos/6/estado", { metodo: "POST", token: admin, body: { estado: "ACTIVO" } });
   });
